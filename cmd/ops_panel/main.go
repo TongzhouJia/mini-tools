@@ -53,7 +53,7 @@ var (
 	running = map[string]bool{}
 
 	// 分组的先后：常用的在前；没列在这里的排在后面、按名字排。
-	groupOrder = []string{"看广告领金币", "挖矿", "华为手机", "翻译朗读", "电脑", "梯子"}
+	groupOrder = []string{"督学", "看广告领金币", "挖矿", "华为手机", "翻译朗读", "电脑", "梯子"}
 
 	headerRe = regexp.MustCompile(`^#\s*(按钮|分组|说明|确认|手动|开关|停止)\s*[:：]\s*(.*)$`)
 	unitRe   = regexp.MustCompile(`^[A-Za-z0-9_.@-]+$`)
