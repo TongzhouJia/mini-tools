@@ -43,6 +43,13 @@ type Action struct {
 	StopCmd  string `json:"stopCmd,omitempty"` // 终端里怎么停
 	On       bool   `json:"on"`                // 单元在跑
 	Stopping bool   `json:"stopping"`          // 停的脚本正在跑
+
+	// 单选类按钮（写了「# 选中: 文件 = 值」）：那个文件里现在写的正好是这个值＝这颗亮着。
+	// 一组里几颗写同一个文件，点哪颗就由它的脚本把自己的值写进去（比如小键盘＋在手机上打开哪个 App）。
+	SelFile  string `json:"-"`
+	SelVal   string `json:"-"`
+	Choice   bool   `json:"choice,omitempty"`
+	Selected bool   `json:"selected"`
 }
 
 var (
@@ -53,9 +60,9 @@ var (
 	running = map[string]bool{}
 
 	// 分组的先后：常用的在前；没列在这里的排在后面、按名字排。
-	groupOrder = []string{"督学", "看广告领金币", "挖矿", "华为手机", "翻译朗读", "电脑", "梯子"}
+	groupOrder = []string{"督学", "小键盘＋打开手机上的", "看广告领金币", "挖矿", "华为手机", "翻译朗读", "电脑", "梯子"}
 
-	headerRe = regexp.MustCompile(`^#\s*(按钮|分组|说明|确认|手动|开关|停止)\s*[:：]\s*(.*)$`)
+	headerRe = regexp.MustCompile(`^#\s*(按钮|分组|说明|确认|手动|开关|停止|选中)\s*[:：]\s*(.*)$`)
 	unitRe   = regexp.MustCompile(`^[A-Za-z0-9_.@-]+$`)
 	ansiRe   = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 	// 老工具输出里的符号 emoji（✅📊 这种）在页面上一律去掉
@@ -115,6 +122,10 @@ func usage() {
     # 停止: hellobike-ads-stop.sh（同目录里停它的脚本，那个脚本自己不写「# 按钮:」）
   开始脚本要认环境变量 OPS_FOLLOW=1：单元在跑就只跟进度，没在跑就直接退出、什么都不开。
   页面打开时发现它在跑，会用这个方式自动接上进度。
+
+  单选类按钮（一组几颗、亮着的是现在选的那个，比如小键盘＋在手机上打开哪个 App）再多写一行：
+    # 选中: ~/.config/numpad-plus/target = claude（那个文件里写的正好是这个值，这颗就亮成蓝色）
+  脚本自己负责把值写进那个文件；同组几颗写同一个文件、各写各的值。
 
   分组的先后写在 main.go 的 groupOrder 里，没列的排在后面。
 
@@ -328,6 +339,10 @@ func scan() ([]Action, error) {
 				a.StopCmd = "bash " + tilde(filepath.Join(scriptsDir, a.Stop))
 			}
 		}
+		if a.SelFile != "" && a.SelVal != "" {
+			a.Choice = true
+			a.Selected = readSmall(a.SelFile) == a.SelVal
+		}
 		runMu.Lock()
 		a.Running = running[a.File]
 		a.Stopping = running[a.File+"#stop"]
@@ -415,6 +430,10 @@ func parseHeader(path string) (Action, bool) {
 			a.Unit = v
 		case "停止":
 			a.Stop = v
+		case "选中":
+			if f, val, ok := strings.Cut(v, "="); ok {
+				a.SelFile, a.SelVal = expandHome(strings.TrimSpace(f)), strings.TrimSpace(val)
+			}
 		}
 	}
 	if a.Group == "" {
@@ -457,6 +476,26 @@ func withLocalBin(env []string) []string {
 		}
 	}
 	return append(env, "PATH="+lb+":/usr/local/bin:/usr/bin:/bin")
+}
+
+// expandHome 把开头的 ~/ 换成家目录（「# 选中:」里的文件这么写）。
+func expandHome(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+// readSmall 读单选那个状态文件（只读开头一点、去掉首尾空白）；读不到就是空串＝哪颗都不亮。
+func readSmall(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b := make([]byte, 256)
+	n, _ := io.ReadFull(f, b)
+	return strings.TrimSpace(string(b[:n]))
 }
 
 func tilde(p string) string {

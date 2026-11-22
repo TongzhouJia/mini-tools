@@ -42,10 +42,11 @@
   .act.tg{color:#fff}
   .act.tg.off{background:var(--ok);border-color:var(--ok)}   /* 没在跑：绿，点了开始 */
   .act.tg.on{background:var(--danger);border-color:var(--danger)}  /* 在跑：红，点了停 */
+  .act.ch.sel{background:var(--accent);border-color:var(--accent);color:#fff}  /* 单选：现在选的这个，蓝 */
   .act:disabled{opacity:.6}
   .q{position:absolute;top:6px;right:6px;width:21px;height:21px;padding:0;border-radius:50%;
      font-size:12px;line-height:19px;text-align:center;background:transparent;color:var(--dim);border-color:currentColor;opacity:.75}
-  .tile.tg .q{color:#fff}
+  .tile.tg .q,.tile.sel .q{color:#fff}
 
   /* 怎么弄、输出：在格子下面展开 */
   .how,.out{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:14px}
@@ -100,7 +101,7 @@ let acts = [], sig = '';
 const local = {};   // 按 file：这页上正在开 / 停 / 看进度的状态
 const L = f => local[f] || (local[f] = {starting:false, stopping:false, streams:0, lines:[], dropped:0, live:false});
 const anyStream = () => Object.values(local).some(s => s.streams > 0);
-const signature = list => list.map(a => [a.file,a.name,a.group,a.unit||'',a.confirm||''].join('|')).join('\n');
+const signature = list => list.map(a => [a.file,a.name,a.group,a.unit||'',a.confirm||'',a.choice?'c':''].join('|')).join('\n');
 
 function render(d){
   acts = d.actions; sig = signature(acts);
@@ -152,6 +153,12 @@ function paint(i){
     b.className = 'act tg ' + (a.on || stopping ? 'on' : 'off');
     b.disabled = stopping || s.starting;
     sub.textContent = stopping ? '停着…' : s.starting ? '开始中…' : a.on ? '在跑 · 点一下停' : '点一下开始';
+  }else if(a.choice){
+    const busy = s.streams > 0 || a.running;
+    b.className = 'act ch' + (a.selected ? ' sel' : '');
+    $('#t'+i).classList.toggle('sel', !!a.selected);
+    b.disabled = busy;
+    sub.textContent = busy ? '换着…' : a.selected ? '现在是这个' : '点一下换成这个';
   }else{
     const busy = s.streams > 0 || a.running;
     b.className = 'act' + (a.confirm ? ' danger' : '');
@@ -177,7 +184,7 @@ async function refresh(){
   try{ const r = await fetch('/api/actions'); if(!r.ok) return; j = await r.json(); }catch(e){ return; }
   if(signature(j.actions) !== sig){ if(!anyStream()) { render(j); } return; }
   j.actions.forEach((n, i) => {
-    const a = acts[i]; a.on = n.on; a.running = n.running; a.stopping = n.stopping;
+    const a = acts[i]; a.on = n.on; a.running = n.running; a.stopping = n.stopping; a.selected = n.selected;
     const s = L(a.file);
     if(a.unit && a.on) s.starting = false;
     paint(i);
@@ -202,7 +209,7 @@ function status(i, cls, txt){ const st = $(`#o${i} .st`); st.className = 'st ' +
 async function stream(i, op){
   const a = acts[i], s = L(a.file);
   s.streams++; paint(i);
-  let lines = 0;
+  let lines = 0, result = null;
   if(op !== 'follow'){ $('#o'+i).hidden = false; status(i, 'busy', op === 'stop' ? '停着…' : '跑着…'); }
   try{
     const r = await fetch('/api/run?file='+encodeURIComponent(a.file)+(op?'&op='+op:''), {method:'POST', headers:{'X-Ops':'1'}});
@@ -230,6 +237,7 @@ async function stream(i, op){
       }
     }
     if(!done) throw new Error('连接断了，没等到结果');
+    result = done;
     if(op === 'follow' && lines === 0) return;   // 没在跑，什么都没看到，不显示
     const secs = done.secs.toFixed(1);
     if(done.code === 0) status(i, 'ok', op === 'follow' ? '这一趟跑完了' : `完成，${secs} 秒`);
@@ -239,11 +247,20 @@ async function stream(i, op){
   }finally{
     s.streams--; paint(i);
   }
+  return result;
 }
 function follow(i){ stream(i, 'follow'); }
 
 async function press(i){
   const a = acts[i], s = L(a.file);
+  if(a.choice){                   // 单选：跑它的脚本换过去，成了就收起输出、底下冒一句
+    if(a.selected){ toast('现在就是这个'); return; }
+    s.lines = []; s.dropped = 0; s.live = false;
+    const done = await stream(i, '');
+    if(done && done.code === 0){ $('#o'+i).hidden = true; toast(s.lines[s.lines.length-1] || '换好了'); }
+    refresh();
+    return;
+  }
   if(!a.unit){
     if(a.confirm && !confirm(a.confirm)) return;
     s.lines = []; s.dropped = 0; s.live = false;
