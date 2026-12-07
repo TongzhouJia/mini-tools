@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,14 +37,17 @@ const help = `tangxue —— 手机 App「躺着学」的电脑端（默认 :809
   . 或 _ 开头的文件和目录不算。格式见那个目录里的 _格式说明.md（App 的导入页也有，能一键复制给出题的 AI）。
   App 里导入的题也写进这个目录，一课一个文件；App 里删课＝把那课挪进回收站（一个文件好几课的，只挪走那一课）。
   目录里课的顺序＝文件修改时间从早到晚，新导入的在最后。
-语法、答案、语音存哪：
-  -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是每课粘进去的语法，answers.jsonl 是交一句记一行，
-  audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课（按钮页粘语法用）。
+答题记录：
+  题目目录下的「答题记录/日期.csv」，交一句记一行：时间、课、题号、中文、你写的、答案、对不对、判不判。
+  这个子目录不算题。
+小抄、语音存哪：
+  -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是每课的小抄（按钮页粘进来的），
+  audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课（按钮页粘小抄用）。
 念日语：
   App 每次刷新把所有答案句子报上来，没合成过的排队，后台一句一句交给本机的语音合成（tts，:8089，
   默认声音 m:key-ja＝照谷歌 Achernar 克隆的日语）合成、转 mp3 存下；App 交完一句就放，点喇叭也是它。
   显卡第一次装模型要十几秒，之后一句一秒左右。tts 没开就合不了，App 会退回手机自带的语音（华为没有）。
-按钮页（常用操作 :8094）：「躺着学」组两个按钮，读电脑剪贴板——导入题、把语法存进手机上正在做的那课。
+按钮页（常用操作 :8094）：「躺着学」组——导入剪贴板里的题、剪贴板里的小抄存进手机上正在做的那课、复制出题格式。
 
 用法：
   tangxue               起服务（平时归 systemd 用户单元 tangxue.service 管，开机自起）
@@ -125,6 +129,9 @@ type fileOut struct {
 	Text  string `json:"text"`
 }
 
+// 答题记录放在题目目录底下这个子目录里，扫题的时候跳过。
+const logDirName = "答题记录"
+
 func lessonFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".md", ".csv", ".txt":
@@ -140,7 +147,7 @@ func (s *server) readSets() []fileOut {
 			return nil
 		}
 		name := d.Name()
-		if p != s.sets && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+		if p != s.sets && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || (d.IsDir() && name == logDirName)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -433,21 +440,72 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	m["saved"] = time.Now().Format(time.RFC3339)
-	b, _ := json.Marshal(m)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f, err := os.OpenFile(filepath.Join(s.data, "answers.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if t, _ := m["type"].(string); t != "" && t != "answer" { // 1.0 那版判题的回执之类，不记
+		writeJSON(w, map[string]any{"ok": true})
 		return
 	}
-	defer f.Close()
-	if _, err := f.Write(append(b, '\n')); err != nil {
+	if err := s.logAnswer(m); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+var logHeader = []string{"时间", "课", "题号", "中文", "你写的", "答案", "对不对", "判不判"}
+
+// 交一句记一行，按手机上交的那天分文件：答题记录/2026-12-07.csv（带 BOM，表格软件直接认中文）。
+func (s *server) logAnswer(m map[string]any) error {
+	str := func(k string) string {
+		if v, ok := m[k]; ok && v != nil {
+			return strings.TrimSpace(fmt.Sprint(v))
+		}
+		return ""
+	}
+	t := time.Now()
+	if ts := str("ts"); ts != "" {
+		if p, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			t = p.Local()
+		}
+	}
+	lesson := str("lesson")
+	if lesson == "" {
+		lesson = str("group") // 1.0 那版叫 group
+	}
+	mine := str("mine")
+	verdict := ""
+	switch {
+	case mine == "":
+		verdict = "没写"
+	case m["same"] == true:
+		verdict = "全对"
+	case m["same"] == false:
+		verdict = "有出入"
+		if n, ok := m["diffs"].(float64); ok && n > 0 {
+			verdict = fmt.Sprintf("有出入 %d 处", int(n))
+		}
+	}
+	mode := map[string]string{"judge": "判", "free": "不判"}[str("mode")]
+	dir := filepath.Join(s.sets, logDirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(dir, t.Format("2006-01-02")+".csv")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, statErr := os.Stat(p)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w := csv.NewWriter(f)
+	if errors.Is(statErr, fs.ErrNotExist) {
+		f.WriteString("\ufeff")
+		w.Write(logHeader)
+	}
+	w.Write([]string{t.Format("2006-01-02 15:04:05"), lesson, str("no"), str("zh"), mine, str("ref"), verdict, mode})
+	w.Flush()
+	return w.Error()
 }
 
 // ---------- 念日语：本机 tts 合成、转 mp3、一句存一个 ----------
