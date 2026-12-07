@@ -17,6 +17,7 @@
   .wrap{max-width:1180px;margin:0 auto;padding:0 14px}
   header{display:flex;align-items:baseline;gap:10px;padding:16px 0 12px;flex-wrap:wrap}
   h1{font-size:20px;margin:0;font-weight:650}
+  .reset{font-size:15px;font-weight:600}
   .hint{color:var(--dim);font-size:13px}
   .spacer{flex:1}
   code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
@@ -71,6 +72,7 @@
 <div class="wrap">
   <header>
     <h1>常用操作</h1>
+    <span class="reset" id="reset"></span>
     <span class="hint" id="dir"></span>
   </header>
   <div id="groups" class="groups"></div>
@@ -299,6 +301,19 @@ document.addEventListener('click', async e => {
     pre.hidden = false; b.textContent = '收起脚本';
   }
 });
+
+// 顶上那行：离 Claude 周额度重置（每周一凌晨 2 点）还剩几天几小时，不用点
+function showReset(){
+  const now = new Date(), t = new Date(now);
+  t.setHours(2, 0, 0, 0);
+  t.setDate(t.getDate() - (t.getDay() + 6) % 7);   // 这周一 02:00
+  if(t <= now) t.setDate(t.getDate() + 7);
+  const m = Math.floor((t - now) / 60000), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+  $('#reset').textContent = '离周一重置还剩 ' + (d ? `${d} 天 ${h} 小时` : h ? `${h} 小时 ${m % 60} 分钟` : `${m % 60} 分钟`);
+}
+showReset();
+setInterval(showReset, 30000);
+document.addEventListener('visibilitychange', showReset);
 
 load();
 </script>
