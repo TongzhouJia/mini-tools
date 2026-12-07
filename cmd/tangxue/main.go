@@ -2,6 +2,10 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -32,8 +36,14 @@ const help = `tangxue —— 手机 App「躺着学」的电脑端（默认 :809
   . 或 _ 开头的文件和目录不算。格式见那个目录里的 _格式说明.md（App 的导入页也有，能一键复制给出题的 AI）。
   App 里导入的题也写进这个目录，一课一个文件；App 里删课＝把那课挪进回收站（一个文件好几课的，只挪走那一课）。
   目录里课的顺序＝文件修改时间从早到晚，新导入的在最后。
-语法、答案存哪：
-  -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是每课粘进去的语法，answers.jsonl 是交一句记一行。
+语法、答案、语音存哪：
+  -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是每课粘进去的语法，answers.jsonl 是交一句记一行，
+  audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课（按钮页粘语法用）。
+念日语：
+  App 每次刷新把所有答案句子报上来，没合成过的排队，后台一句一句交给本机的语音合成（tts，:8089，
+  默认声音 m:key-ja＝照谷歌 Achernar 克隆的日语）合成、转 mp3 存下；App 交完一句就放，点喇叭也是它。
+  显卡第一次装模型要十几秒，之后一句一秒左右。tts 没开就合不了，App 会退回手机自带的语音（华为没有）。
+按钮页（常用操作 :8094）：「躺着学」组两个按钮，读电脑剪贴板——导入题、把语法存进手机上正在做的那课。
 
 用法：
   tangxue               起服务（平时归 systemd 用户单元 tangxue.service 管，开机自起）
@@ -46,6 +56,8 @@ var (
 	setsDir  = flag.String("dir", "~/Documents/我太想进步了🥺/躺着学", "题目文件目录")
 	dataDir  = flag.String("data", "~/.local/share/tangxue", "语法、答案存这儿")
 	pagePath = flag.String("page", "~/android/tangxue/assets/index.html", "/ 上给的网页")
+	ttsURL   = flag.String("tts", "http://127.0.0.1:8089", "本机语音合成（tts）的地址")
+	ttsVoice = flag.String("voice", "m:key-ja", "念日语用的声音（tts 里的 id）")
 )
 
 func expand(p string) string {
@@ -60,6 +72,13 @@ func expand(p string) string {
 type server struct {
 	sets, data, page string
 	mu               sync.Mutex // answers.jsonl、grammar.json、题目文件的改写
+
+	// 语音：排队等合成的句子。busy 保证同一时间只合一句（后台队列和点喇叭现合的共用显卡）。
+	qmu     sync.Mutex
+	pending []string
+	inq     map[string]bool
+	wake    chan struct{}
+	busy    sync.Mutex
 }
 
 func main() {
@@ -72,8 +91,9 @@ func main() {
 	}
 	flag.Parse()
 
-	s := &server{sets: expand(*setsDir), data: expand(*dataDir), page: expand(*pagePath)}
-	if err := os.MkdirAll(s.data, 0o755); err != nil {
+	s := &server{sets: expand(*setsDir), data: expand(*dataDir), page: expand(*pagePath),
+		inq: map[string]bool{}, wake: make(chan struct{}, 1)}
+	if err := os.MkdirAll(filepath.Join(s.data, "audio"), 0o755); err != nil {
 		log.Fatalf("建不了数据目录：%v", err)
 	}
 	if err := os.MkdirAll(s.sets, 0o755); err != nil {
@@ -86,6 +106,10 @@ func main() {
 	mux.HandleFunc("/api/delete", s.handleDelete)
 	mux.HandleFunc("/api/grammar", s.handleGrammar)
 	mux.HandleFunc("/api/answer", s.handleAnswer)
+	mux.HandleFunc("/api/tts", s.handleTTS)
+	mux.HandleFunc("/api/tts/batch", s.handleTTSBatch)
+	mux.HandleFunc("/api/state", s.handleState)
+	go s.ttsWorker()
 	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]any{"ok": true}) })
 	mux.HandleFunc("/", s.handlePage)
 	addr := fmt.Sprintf("0.0.0.0:%d", *port)
@@ -151,7 +175,10 @@ func (s *server) handleSets(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	g := s.loadGrammar()
 	s.mu.Unlock()
-	writeJSON(w, map[string]any{"sets": s.readSets(), "grammar": g})
+	s.qmu.Lock()
+	n := len(s.pending)
+	s.qmu.Unlock()
+	writeJSON(w, map[string]any{"sets": s.readSets(), "grammar": g, "ttsPending": n})
 }
 
 // 客户端给的相对路径 → 题目目录里的绝对路径；出了目录就不认。
@@ -421,6 +448,200 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+// ---------- 念日语：本机 tts 合成、转 mp3、一句存一个 ----------
+
+func (s *server) audioPath(text string) string {
+	h := sha1.Sum([]byte(text))
+	return filepath.Join(s.data, "audio", hex.EncodeToString(h[:10])+".mp3")
+}
+
+var errTTSDown = errors.New("本机语音合成没开（tts，:8089）")
+
+func (s *server) synth(ctx context.Context, text string) (string, error) {
+	p := s.audioPath(text)
+	if _, err := os.Stat(p); err == nil {
+		return p, nil
+	}
+	s.busy.Lock()
+	defer s.busy.Unlock()
+	if _, err := os.Stat(p); err == nil { // 排队等锁的时候别人已经合好了
+		return p, nil
+	}
+	body, _ := json.Marshal(map[string]string{"Voice": *ttsVoice, "Text": text, "Language": "japanese"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(*ttsURL, "/")+"/api/speak", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", errTTSDown
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return "", fmt.Errorf("语音合成出错：%s", strings.TrimSpace(string(b)))
+	}
+	wav := p + ".tmp.wav"
+	f, err := os.Create(wav)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(f, resp.Body)
+	f.Close()
+	defer os.Remove(wav)
+	if err != nil {
+		return "", err
+	}
+	tmp := p + ".tmp.mp3"
+	if out, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", wav, "-ac", "1", "-b:a", "48k", tmp).CombinedOutput(); err != nil {
+		os.Remove(tmp)
+		return "", fmt.Errorf("转 mp3 失败：%v %s", err, strings.TrimSpace(string(out)))
+	}
+	return p, os.Rename(tmp, p)
+}
+
+// 后台一句一句合；tts 没开就把队列清了，下回 App 刷新再报上来。
+func (s *server) ttsWorker() {
+	for range s.wake {
+		done, failed := 0, 0
+		for {
+			s.qmu.Lock()
+			if len(s.pending) == 0 {
+				s.qmu.Unlock()
+				break
+			}
+			t := s.pending[0]
+			s.qmu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			_, err := s.synth(ctx, t)
+			cancel()
+			s.qmu.Lock()
+			s.pending = s.pending[1:]
+			delete(s.inq, t)
+			if errors.Is(err, errTTSDown) {
+				for _, x := range s.pending {
+					delete(s.inq, x)
+				}
+				s.pending = nil
+			}
+			s.qmu.Unlock()
+			if err != nil {
+				failed++
+				log.Printf("合成失败：%v —— %s", err, t)
+			} else {
+				done++
+			}
+		}
+		if done+failed > 0 {
+			log.Printf("语音合成这一批完了：合好 %d 句，失败 %d 句", done, failed)
+		}
+	}
+}
+
+func cleanSpeech(t string) string {
+	t = strings.TrimSpace(t)
+	if t == "" || len([]rune(t)) > 300 {
+		return ""
+	}
+	return t
+}
+
+// POST /api/tts/batch {texts:[...]}：没合成过的排进队列，马上回。
+func (s *server) handleTTSBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var q struct {
+		Texts []string `json:"texts"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&q); err != nil {
+		writeErr(w, "看不懂")
+		return
+	}
+	have, queued := 0, 0
+	s.qmu.Lock()
+	for _, t := range q.Texts {
+		if t = cleanSpeech(t); t == "" {
+			continue
+		}
+		if _, err := os.Stat(s.audioPath(t)); err == nil {
+			have++
+			continue
+		}
+		queued++
+		if !s.inq[t] {
+			s.inq[t] = true
+			s.pending = append(s.pending, t)
+		}
+	}
+	s.qmu.Unlock()
+	if queued > 0 {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+	writeJSON(w, map[string]any{"have": have, "queued": queued})
+}
+
+// GET /api/tts?t=句子 → mp3；没合成过就当场合（显卡冷着要等十几秒）。
+func (s *server) handleTTS(w http.ResponseWriter, r *http.Request) {
+	t := cleanSpeech(r.URL.Query().Get("t"))
+	if t == "" {
+		http.Error(w, "没有字", http.StatusBadRequest)
+		return
+	}
+	p, err := s.synth(r.Context(), t)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // 同一句永远是同一段，手机上缓存着断网也能放
+	http.ServeContent(w, r, "a.mp3", st.ModTime(), f)
+}
+
+// 手机上正在做哪课：App 打开一课就报一声；按钮页「粘语法」照它放。
+func (s *server) handleState(w http.ResponseWriter, r *http.Request) {
+	p := filepath.Join(s.data, "state.json")
+	if r.Method == http.MethodPost {
+		var q struct {
+			Key  string `json:"key"`
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q); err != nil || q.Key == "" {
+			writeErr(w, "看不懂")
+			return
+		}
+		b, _ := json.Marshal(map[string]string{"key": q.Key, "name": q.Name, "at": time.Now().Format(time.RFC3339)})
+		s.mu.Lock()
+		err := os.WriteFile(p, b, 0o644)
+		s.mu.Unlock()
+		if err != nil {
+			writeErr(w, err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		writeJSON(w, map[string]any{})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Write(b)
 }
 
 // ---------- 页面、杂项 ----------
