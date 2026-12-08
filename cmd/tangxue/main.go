@@ -37,9 +37,10 @@ const help = `tangxue —— 手机 App「躺着学」的电脑端（默认 :809
   . 或 _ 开头的文件和目录不算。格式见那个目录里的 _格式说明.md（App 的导入页也有，能一键复制给出题的 AI）。
   App 里导入的题也写进这个目录，一课一个文件；App 里删课＝把那课挪进回收站（一个文件好几课的，只挪走那一课）。
   目录里课的顺序＝文件修改时间从早到晚，新导入的在最后。
-答题记录：
-  题目目录下的「答题记录/日期.csv」，交一句记一行：时间、课、题号、中文、你写的、答案、对不对、判不判。
-  这个子目录不算题。
+答题记录与错题记录：
+  题目目录下的「答题记录/日期.csv」全量不变，交一句记一行：时间、课、题号、中文、你写的、答案、对不对、判不判。
+  题目目录下的「错题记录/日期.csv」只记每课做完结算时经你筛选后（没被你点「算对」放回）真正算错的题。
+  这两个子目录都不算题。
 小抄、语音存哪：
   -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是 App 里手动改过或接口传进来的小抄，
   audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课。
@@ -111,6 +112,7 @@ func main() {
 	mux.HandleFunc("/api/delete", s.handleDelete)
 	mux.HandleFunc("/api/grammar", s.handleGrammar)
 	mux.HandleFunc("/api/answer", s.handleAnswer)
+	mux.HandleFunc("/api/wrong", s.handleWrong)
 	mux.HandleFunc("/api/tts", s.handleTTS)
 	mux.HandleFunc("/api/tts/batch", s.handleTTSBatch)
 	mux.HandleFunc("/api/state", s.handleState)
@@ -130,8 +132,11 @@ type fileOut struct {
 	Text  string `json:"text"`
 }
 
-// 答题记录放在题目目录底下这个子目录里，扫题的时候跳过。
-const logDirName = "答题记录"
+// 答题记录和筛选后的错题记录放在题目目录底下这两个子目录里，扫题的时候跳过。
+const (
+	logDirName   = "答题记录"
+	wrongDirName = "错题记录"
+)
 
 func lessonFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
@@ -148,7 +153,7 @@ func (s *server) readSets() []fileOut {
 			return nil
 		}
 		name := d.Name()
-		if p != s.sets && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || (d.IsDir() && name == logDirName)) {
+		if p != s.sets && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || (d.IsDir() && (name == logDirName || name == wrongDirName))) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -538,6 +543,165 @@ func (s *server) logAnswer(m map[string]any) error {
 	w.Write([]string{t.Format("2006-01-02 15:04:05"), lesson, str("no"), str("zh"), mine, str("ref"), verdict, mode})
 	w.Flush()
 	return w.Error()
+}
+
+// ---------- 筛选后的错题记录：只记结算页经他筛选后仍留在错题里的题 ----------
+
+var wrongHeader = []string{"时间", "课", "题号", "中文", "你写的", "答案", "对不对"}
+
+type wrongItemReq struct {
+	No    any    `json:"no"`
+	Zh    string `json:"zh"`
+	Mine  string `json:"mine"`
+	Ref   string `json:"ref"`
+	Diffs int    `json:"diffs"`
+}
+
+type wrongReq struct {
+	RunID  string         `json:"runId"`
+	TS     string         `json:"ts"`
+	Lesson string         `json:"lesson"`
+	Items  []wrongItemReq `json:"items"`
+}
+
+type wrongRow struct {
+	Time    string `json:"time"`
+	Lesson  string `json:"lesson"`
+	No      string `json:"no"`
+	Zh      string `json:"zh"`
+	Mine    string `json:"mine"`
+	Ref     string `json:"ref"`
+	Verdict string `json:"verdict"`
+}
+
+type wrongBatch struct {
+	RunID string     `json:"runId"`
+	Date  string     `json:"date"`
+	Rows  []wrongRow `json:"rows"`
+}
+
+func (s *server) handleWrong(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var q wrongReq
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&q); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	t := time.Now()
+	if q.TS != "" {
+		if p, err := time.Parse(time.RFC3339Nano, q.TS); err == nil {
+			t = p.Local()
+		}
+	}
+	date := t.Format("2006-01-02")
+	timeStr := t.Format("2006-01-02 15:04:05")
+	lesson := strings.TrimSpace(q.Lesson)
+	runID := strings.TrimSpace(q.RunID)
+	if runID == "" {
+		runID = date + ":" + lesson
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idxPath := filepath.Join(s.data, "wrong_batches.json")
+	batches := []wrongBatch{}
+	if b, err := os.ReadFile(idxPath); err == nil {
+		json.Unmarshal(b, &batches)
+	}
+	cutoff := t.AddDate(0, 0, -30).Format("2006-01-02")
+	kept := make([]wrongBatch, 0, len(batches)+1)
+	prevTimes := map[string]string{}
+	foundIdx := -1
+	for _, b := range batches {
+		if b.Date < cutoff && b.Date != date {
+			continue
+		}
+		if b.Date == date && b.RunID == runID {
+			for _, rw := range b.Rows {
+				prevTimes[rw.No] = rw.Time
+			}
+			foundIdx = len(kept)
+		}
+		kept = append(kept, b)
+	}
+
+	rows := make([]wrongRow, 0, len(q.Items))
+	for _, it := range q.Items {
+		noStr := strings.TrimSpace(fmt.Sprint(it.No))
+		mine := strings.TrimSpace(it.Mine)
+		verdict := "有出入"
+		if mine == "" {
+			verdict = "没写"
+		} else if it.Diffs > 0 {
+			verdict = fmt.Sprintf("有出入 %d 处", it.Diffs)
+		}
+		rowTime := timeStr
+		if pt := prevTimes[noStr]; pt != "" {
+			rowTime = pt
+		}
+		rows = append(rows, wrongRow{
+			Time:    rowTime,
+			Lesson:  lesson,
+			No:      noStr,
+			Zh:      strings.TrimSpace(it.Zh),
+			Mine:    mine,
+			Ref:     strings.TrimSpace(it.Ref),
+			Verdict: verdict,
+		})
+	}
+	if foundIdx >= 0 {
+		kept[foundIdx].Rows = rows
+	} else if len(rows) > 0 {
+		kept = append(kept, wrongBatch{RunID: runID, Date: date, Rows: rows})
+	}
+	if jb, err := json.Marshal(kept); err == nil {
+		if os.WriteFile(idxPath+".tmp", jb, 0o644) == nil {
+			os.Rename(idxPath+".tmp", idxPath)
+		}
+	}
+
+	dayRows := []wrongRow{}
+	for _, b := range kept {
+		if b.Date == date {
+			dayRows = append(dayRows, b.Rows...)
+		}
+	}
+	dir := filepath.Join(s.sets, wrongDirName)
+	csvPath := filepath.Join(dir, date+".csv")
+	if len(dayRows) == 0 {
+		os.Remove(csvPath)
+		writeJSON(w, map[string]any{"ok": true, "saved": 0})
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	buf.WriteString("\ufeff")
+	cw := csv.NewWriter(&buf)
+	cw.Write(wrongHeader)
+	for _, rw := range dayRows {
+		cw.Write([]string{rw.Time, rw.Lesson, rw.No, rw.Zh, rw.Mine, rw.Ref, rw.Verdict})
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := os.WriteFile(csvPath+".tmp", buf.Bytes(), 0o644); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := os.Rename(csvPath+".tmp", csvPath); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "saved": len(rows)})
 }
 
 // ---------- 念日语：本机 tts 合成、转 mp3、一句存一个 ----------
