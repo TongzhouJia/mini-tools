@@ -41,13 +41,14 @@ const help = `tangxue —— 手机 App「躺着学」的电脑端（默认 :809
   题目目录下的「答题记录/日期.csv」，交一句记一行：时间、课、题号、中文、你写的、答案、对不对、判不判。
   这个子目录不算题。
 小抄、语音存哪：
-  -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是每课的小抄（按钮页粘进来的），
-  audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课（按钮页粘小抄用）。
+  -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是 App 里手动改过或接口传进来的小抄，
+  audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课。
+  题目文件里「答案」底下写「小抄」一段，导入时也会直接认成这课的小抄。
 念日语：
   App 每次刷新把所有答案句子报上来，没合成过的排队，后台一句一句交给本机的语音合成（tts，:8089，
   默认声音 m:key-ja＝照谷歌 Achernar 克隆的日语）合成、转 mp3 存下；App 交完一句就放，点喇叭也是它。
   显卡第一次装模型要十几秒，之后一句一秒左右。tts 没开就合不了，App 会退回手机自带的语音（华为没有）。
-按钮页（常用操作 :8094）：「躺着学」组——导入剪贴板里的题、剪贴板里的小抄存进手机上正在做的那课、复制出题格式。
+按钮页（常用操作 :8094）：「躺着学」组——导入剪贴板里的题（连小抄一块导）、复制出题格式。
 
 用法：
   tangxue               起服务（平时归 systemd 用户单元 tangxue.service 管，开机自起）
@@ -205,8 +206,10 @@ func (s *server) resolve(rel string) (string, error) {
 
 type importReq struct {
 	Lessons []struct {
-		Title string `json:"title"`
-		Text  string `json:"text"`
+		Title   string `json:"title"`
+		Text    string `json:"text"`
+		Grammar string `json:"grammar"`
+		Cheat   string `json:"cheat"`
 	} `json:"lessons"`
 }
 
@@ -247,18 +250,31 @@ func (s *server) handleImport(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	stamp := now.Format("20060102-150405")
 	files := []string{}
+	keys := []string{}
+	var gMap map[string]string
+	gDirty := false
 	for i, l := range q.Lessons {
 		text := strings.TrimSpace(strings.ReplaceAll(l.Text, "\r\n", "\n"))
 		if text == "" {
 			continue
 		}
-		name := fmt.Sprintf("%s_%02d_%s.md", stamp, i+1, safeName(l.Title))
+		headTitle := strings.TrimSpace(l.Title)
+		firstLine := strings.SplitN(text, "\n", 2)[0]
+		if strings.HasPrefix(firstLine, "##") {
+			headTitle = strings.TrimSpace(strings.TrimLeft(firstLine, "#"))
+		} else if headTitle != "" && !strings.HasPrefix(firstLine, "#") {
+			text = "## " + headTitle + "\n" + text
+		}
+		if headTitle == "" {
+			headTitle = "课"
+		}
+		name := fmt.Sprintf("%s_%02d_%s.md", stamp, i+1, safeName(headTitle))
 		p := filepath.Join(s.sets, name)
 		for n := 2; ; n++ {
 			if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 				break
 			}
-			name = fmt.Sprintf("%s_%02d_%s_%d.md", stamp, i+1, safeName(l.Title), n)
+			name = fmt.Sprintf("%s_%02d_%s_%d.md", stamp, i+1, safeName(headTitle), n)
 			p = filepath.Join(s.sets, name)
 		}
 		if err := os.WriteFile(p, []byte(text+"\n"), 0o644); err != nil {
@@ -268,10 +284,29 @@ func (s *server) handleImport(w http.ResponseWriter, r *http.Request) {
 		// 修改时间一课比一课晚一毫秒，目录里的顺序就是粘进来的顺序。
 		t := now.Add(time.Duration(i) * time.Millisecond)
 		os.Chtimes(p, t, t)
+		key := name + "#" + headTitle
+		gram := strings.TrimSpace(strings.ReplaceAll(l.Grammar, "\r\n", "\n"))
+		if gram == "" {
+			gram = strings.TrimSpace(strings.ReplaceAll(l.Cheat, "\r\n", "\n"))
+		}
+		if gram != "" {
+			if gMap == nil {
+				gMap = s.loadGrammar()
+			}
+			gMap[key] = gram
+			gDirty = true
+		}
 		files = append(files, name)
+		keys = append(keys, key)
+	}
+	if gDirty {
+		if err := s.saveGrammar(gMap); err != nil {
+			writeErr(w, "存小抄失败："+err.Error())
+			return
+		}
 	}
 	log.Printf("导入 %d 课：%s", len(files), strings.Join(files, "、"))
-	writeJSON(w, map[string]any{"ok": true, "files": files})
+	writeJSON(w, map[string]any{"ok": true, "files": files, "keys": keys})
 }
 
 // ---------- 删课：挪进回收站 ----------
@@ -416,11 +451,8 @@ func (s *server) handleGrammar(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g := s.loadGrammar()
-	if strings.TrimSpace(q.Text) == "" {
-		delete(g, q.Key)
-	} else {
-		g[q.Key] = q.Text
-	}
+	// 留空串在 grammar.json 里（别 delete），这样题目文件里自带了小抄的课也能在 App 里清空；删课时才 delete。
+	g[q.Key] = strings.TrimSpace(q.Text)
 	if err := s.saveGrammar(g); err != nil {
 		writeErr(w, err.Error())
 		return
