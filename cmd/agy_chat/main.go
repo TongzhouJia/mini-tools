@@ -121,12 +121,26 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, s.guard(mux)))
 }
 
+// isOwnAddr：在这台电脑上用它自己的局域网地址（192.168.x.x）打开时，来源 IP 就是本机网卡的地址，也算本机
+func isOwnAddr(ip net.IP) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // 只放本机和 -allow 里的 IP；日志只记路径、状态码、用时，不记内容
 func (s *server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		ip := net.ParseIP(host)
-		if ip == nil || !(ip.IsLoopback() || s.allow[ip.String()]) {
+		if ip == nil || !(ip.IsLoopback() || s.allow[ip.String()] || isOwnAddr(ip)) {
 			log.Printf("挡掉 %s %s", host, r.URL.Path)
 			http.Error(w, "这台设备不让连（agy_chat -allow 里没有它的 IP）", http.StatusForbidden)
 			return
