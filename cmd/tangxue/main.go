@@ -37,10 +37,11 @@ const help = `tangxue —— 手机 App「躺着学」的电脑端（默认 :809
   . 或 _ 开头的文件和目录不算。格式见那个目录里的 _格式说明.md（App 的导入页也有，能一键复制给出题的 AI）。
   App 里导入的题也写进这个目录，一课一个文件；App 里删课＝把那课挪进回收站（一个文件好几课的，只挪走那一课）。
   目录里课的顺序＝文件修改时间从早到晚，新导入的在最后。
-答题记录与错题记录：
-  题目目录下的「答题记录/日期.csv」全量不变，交一句记一行：时间、课、题号、中文、你写的、答案、对不对、判不判。
-  题目目录下的「错题记录/日期.csv」只记每课做完结算时经你筛选后（没被你点「算对」放回）真正算错的题。
-  这两个子目录都不算题。
+答题记录、错题记录与笔记记录：
+  题目目录下的「答题记录/日期.csv」全量不变，交一句记一行：时间、课、题号、中文、你写的、答案、对不对、判不判、笔记。
+  题目目录下的「错题记录/日期.csv」只记每课做完结算时经你筛选后（没被你点「算对」放回）真正算错的题（含笔记）。
+  题目目录下的「笔记记录/日期.csv」按题汇总当天记下的疑问或笔记：时间、课、题号、笔记、中文、你写的、答案。
+  这三个子目录都不算题。
 小抄、语音存哪：
   -data 目录（默认 ~/.local/share/tangxue）：grammar.json 是 App 里手动改过或接口传进来的小抄，
   audio/ 是念日语的 mp3（一句一个，按字算哈希），state.json 是手机上正在做哪课。
@@ -111,6 +112,7 @@ func main() {
 	mux.HandleFunc("/api/import", s.handleImport)
 	mux.HandleFunc("/api/delete", s.handleDelete)
 	mux.HandleFunc("/api/grammar", s.handleGrammar)
+	mux.HandleFunc("/api/note", s.handleNote)
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/wrong", s.handleWrong)
 	mux.HandleFunc("/api/tts", s.handleTTS)
@@ -132,10 +134,11 @@ type fileOut struct {
 	Text  string `json:"text"`
 }
 
-// 答题记录和筛选后的错题记录放在题目目录底下这两个子目录里，扫题的时候跳过。
+// 答题记录、筛选后的错题记录和笔记记录放在题目目录底下这三个子目录里，扫题的时候跳过。
 const (
 	logDirName   = "答题记录"
 	wrongDirName = "错题记录"
+	noteDirName  = "笔记记录"
 )
 
 func lessonFile(name string) bool {
@@ -153,7 +156,7 @@ func (s *server) readSets() []fileOut {
 			return nil
 		}
 		name := d.Name()
-		if p != s.sets && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || (d.IsDir() && (name == logDirName || name == wrongDirName))) {
+		if p != s.sets && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || (d.IsDir() && (name == logDirName || name == wrongDirName || name == noteDirName))) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -187,11 +190,12 @@ func (s *server) readSets() []fileOut {
 func (s *server) handleSets(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	g := s.loadGrammar()
+	notes := s.loadNotes()
 	s.mu.Unlock()
 	s.qmu.Lock()
 	n := len(s.pending)
 	s.qmu.Unlock()
-	writeJSON(w, map[string]any{"sets": s.readSets(), "grammar": g, "ttsPending": n})
+	writeJSON(w, map[string]any{"sets": s.readSets(), "grammar": g, "notes": notes, "ttsPending": n})
 }
 
 // 客户端给的相对路径 → 题目目录里的绝对路径；出了目录就不认。
@@ -413,6 +417,18 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 			delete(g, q.Key)
 			s.saveGrammar(g)
 		}
+		notes := s.loadNotes()
+		pfx := q.Key + "#"
+		nDirty := false
+		for k := range notes {
+			if strings.HasPrefix(k, pfx) {
+				delete(notes, k)
+				nDirty = true
+			}
+		}
+		if nDirty {
+			s.saveNotes(notes)
+		}
 	}
 	log.Printf("删课：%s「%s」 整个文件=%v", q.File, q.Title, q.Whole)
 	writeJSON(w, map[string]any{"ok": true})
@@ -465,6 +481,181 @@ func (s *server) handleGrammar(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// ---------- 每题的笔记 ----------
+
+func (s *server) loadNotes() map[string]string {
+	m := map[string]string{}
+	if b, err := os.ReadFile(filepath.Join(s.data, "notes.json")); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+func (s *server) saveNotes(m map[string]string) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(s.data, "notes.json")
+	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(p+".tmp", p)
+}
+
+var noteHeader = []string{"时间", "课", "题号", "笔记", "中文", "你写的", "答案"}
+
+type noteRow struct {
+	Date   string `json:"date"`
+	Key    string `json:"key"`
+	Time   string `json:"time"`
+	Lesson string `json:"lesson"`
+	No     string `json:"no"`
+	Note   string `json:"note"`
+	Zh     string `json:"zh"`
+	Mine   string `json:"mine"`
+	Ref    string `json:"ref"`
+}
+
+func (s *server) handleNote(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var q struct {
+		Key    string `json:"key"`
+		Lesson string `json:"lesson"`
+		No     any    `json:"no"`
+		Zh     string `json:"zh"`
+		Mine   string `json:"mine"`
+		Ref    string `json:"ref"`
+		Note   string `json:"note"`
+		TS     string `json:"ts"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&q); err != nil || q.Key == "" {
+		writeErr(w, "看不懂")
+		return
+	}
+	noStr := strings.TrimSpace(fmt.Sprint(q.No))
+	if noStr == "" || noStr == "<nil>" {
+		writeErr(w, "缺题号")
+		return
+	}
+	nKey := q.Key + "#" + noStr
+	note := strings.TrimSpace(strings.ReplaceAll(q.Note, "\r\n", "\n"))
+	t := time.Now()
+	if q.TS != "" {
+		if p, err := time.Parse(time.RFC3339Nano, q.TS); err == nil {
+			t = p.Local()
+		}
+	}
+	date := t.Format("2006-01-02")
+	timeStr := t.Format("2006-01-02 15:04:05")
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	notes := s.loadNotes()
+	if note == "" {
+		delete(notes, nKey)
+	} else {
+		notes[nKey] = note
+	}
+	if err := s.saveNotes(notes); err != nil {
+		writeErr(w, err.Error())
+		return
+	}
+
+	idxPath := filepath.Join(s.data, "note_rows.json")
+	all := []noteRow{}
+	if b, err := os.ReadFile(idxPath); err == nil {
+		json.Unmarshal(b, &all)
+	}
+	cutoff := t.AddDate(0, 0, -30).Format("2006-01-02")
+	kept := make([]noteRow, 0, len(all)+1)
+	replaced := false
+	for _, rw := range all {
+		if rw.Date < cutoff && rw.Date != date {
+			continue
+		}
+		if rw.Date == date && rw.Key == nKey {
+			if note != "" {
+				kept = append(kept, noteRow{
+					Date:   date,
+					Key:    nKey,
+					Time:   timeStr,
+					Lesson: strings.TrimSpace(q.Lesson),
+					No:     noStr,
+					Note:   note,
+					Zh:     strings.TrimSpace(q.Zh),
+					Mine:   strings.TrimSpace(q.Mine),
+					Ref:    strings.TrimSpace(q.Ref),
+				})
+			}
+			replaced = true
+			continue
+		}
+		kept = append(kept, rw)
+	}
+	if !replaced && note != "" {
+		kept = append(kept, noteRow{
+			Date:   date,
+			Key:    nKey,
+			Time:   timeStr,
+			Lesson: strings.TrimSpace(q.Lesson),
+			No:     noStr,
+			Note:   note,
+			Zh:     strings.TrimSpace(q.Zh),
+			Mine:   strings.TrimSpace(q.Mine),
+			Ref:    strings.TrimSpace(q.Ref),
+		})
+	}
+	if jb, err := json.Marshal(kept); err == nil {
+		if os.WriteFile(idxPath+".tmp", jb, 0o644) == nil {
+			os.Rename(idxPath+".tmp", idxPath)
+		}
+	}
+
+	dayRows := []noteRow{}
+	for _, rw := range kept {
+		if rw.Date == date {
+			dayRows = append(dayRows, rw)
+		}
+	}
+	dir := filepath.Join(s.sets, noteDirName)
+	csvPath := filepath.Join(dir, date+".csv")
+	if len(dayRows) == 0 {
+		os.Remove(csvPath)
+		writeJSON(w, map[string]any{"ok": true, "saved": 0})
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeErr(w, err.Error())
+		return
+	}
+	var buf bytes.Buffer
+	buf.WriteString("\ufeff")
+	cw := csv.NewWriter(&buf)
+	cw.Write(noteHeader)
+	for _, rw := range dayRows {
+		cw.Write([]string{rw.Time, rw.Lesson, rw.No, rw.Note, rw.Zh, rw.Mine, rw.Ref})
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		writeErr(w, err.Error())
+		return
+	}
+	if err := os.WriteFile(csvPath+".tmp", buf.Bytes(), 0o644); err != nil {
+		writeErr(w, err.Error())
+		return
+	}
+	if err := os.Rename(csvPath+".tmp", csvPath); err != nil {
+		writeErr(w, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "saved": 1})
+}
+
 // ---------- 答案 ----------
 
 func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
@@ -488,7 +679,37 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-var logHeader = []string{"时间", "课", "题号", "中文", "你写的", "答案", "对不对", "判不判"}
+var logHeader = []string{"时间", "课", "题号", "中文", "你写的", "答案", "对不对", "判不判", "笔记"}
+
+// 旧文件如果只有 8 列，顺手补上第 9 列「笔记」，保证同一个 csv 每行列数一致。
+func ensureLogCols(p string) {
+	b, err := os.ReadFile(p)
+	if err != nil || len(b) == 0 {
+		return
+	}
+	raw := strings.TrimPrefix(string(b), "\ufeff")
+	recs, err := csv.NewReader(strings.NewReader(raw)).ReadAll()
+	if err != nil || len(recs) == 0 || len(recs[0]) >= len(logHeader) {
+		return
+	}
+	var buf bytes.Buffer
+	buf.WriteString("\ufeff")
+	cw := csv.NewWriter(&buf)
+	for i, r := range recs {
+		for len(r) < len(logHeader) {
+			if i == 0 && len(r) == len(logHeader)-1 {
+				r = append(r, "笔记")
+			} else {
+				r = append(r, "")
+			}
+		}
+		cw.Write(r)
+	}
+	cw.Flush()
+	if cw.Error() == nil && os.WriteFile(p+".tmp", buf.Bytes(), 0o644) == nil {
+		os.Rename(p+".tmp", p)
+	}
+}
 
 // 交一句记一行，按手机上交的那天分文件：答题记录/2026-12-07.csv（带 BOM，表格软件直接认中文）。
 func (s *server) logAnswer(m map[string]any) error {
@@ -530,6 +751,9 @@ func (s *server) logAnswer(m map[string]any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, statErr := os.Stat(p)
+	if statErr == nil {
+		ensureLogCols(p)
+	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -540,14 +764,14 @@ func (s *server) logAnswer(m map[string]any) error {
 		f.WriteString("\ufeff")
 		w.Write(logHeader)
 	}
-	w.Write([]string{t.Format("2006-01-02 15:04:05"), lesson, str("no"), str("zh"), mine, str("ref"), verdict, mode})
+	w.Write([]string{t.Format("2006-01-02 15:04:05"), lesson, str("no"), str("zh"), mine, str("ref"), verdict, mode, str("note")})
 	w.Flush()
 	return w.Error()
 }
 
 // ---------- 筛选后的错题记录：只记结算页经他筛选后仍留在错题里的题 ----------
 
-var wrongHeader = []string{"时间", "课", "题号", "中文", "你写的", "答案", "对不对"}
+var wrongHeader = []string{"时间", "课", "题号", "中文", "你写的", "答案", "对不对", "笔记"}
 
 type wrongItemReq struct {
 	No    any    `json:"no"`
@@ -555,6 +779,7 @@ type wrongItemReq struct {
 	Mine  string `json:"mine"`
 	Ref   string `json:"ref"`
 	Diffs int    `json:"diffs"`
+	Note  string `json:"note"`
 }
 
 type wrongReq struct {
@@ -572,6 +797,7 @@ type wrongRow struct {
 	Mine    string `json:"mine"`
 	Ref     string `json:"ref"`
 	Verdict string `json:"verdict"`
+	Note    string `json:"note"`
 }
 
 type wrongBatch struct {
@@ -651,6 +877,7 @@ func (s *server) handleWrong(w http.ResponseWriter, r *http.Request) {
 			Mine:    mine,
 			Ref:     strings.TrimSpace(it.Ref),
 			Verdict: verdict,
+			Note:    strings.TrimSpace(it.Note),
 		})
 	}
 	if foundIdx >= 0 {
@@ -686,7 +913,7 @@ func (s *server) handleWrong(w http.ResponseWriter, r *http.Request) {
 	cw := csv.NewWriter(&buf)
 	cw.Write(wrongHeader)
 	for _, rw := range dayRows {
-		cw.Write([]string{rw.Time, rw.Lesson, rw.No, rw.Zh, rw.Mine, rw.Ref, rw.Verdict})
+		cw.Write([]string{rw.Time, rw.Lesson, rw.No, rw.Zh, rw.Mine, rw.Ref, rw.Verdict, rw.Note})
 	}
 	cw.Flush()
 	if err := cw.Error(); err != nil {
