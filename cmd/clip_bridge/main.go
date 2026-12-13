@@ -73,6 +73,9 @@ func main() {
 	if err := loadJobs(); err != nil {
 		log.Fatalf("读不了「明天发邮件」的排期：%v", err)
 	}
+	if err := loadNotes(); err != nil {
+		log.Fatalf("读不了「明早」记的事：%v", err)
+	}
 	purgeExpired()
 
 	mux := http.NewServeMux()
@@ -84,6 +87,8 @@ func main() {
 	mux.HandleFunc("/api/delete", handleDelete)
 	mux.HandleFunc("/api/mail", mailHandler(*mailTo))
 	mux.HandleFunc("/api/later", handleLater)
+	mux.HandleFunc("/api/morning", handleMorning)
+	mux.HandleFunc("/api/morning/delete", handleMorningDelete)
 	mux.HandleFunc("/api/qr", handleQR)
 
 	host := "0.0.0.0"
@@ -126,6 +131,8 @@ func usage() {
   每条内容都能一键复制、下载，或者直接当邮件发给自己（走 gmail-send）。
   「明天发邮件」：点完 3–5 小时后随机发一封，第二天早上 5–6 点再发一封，
   主题是「复习 1/2：…」「复习 2/2：…」，拿来第二天复习用。
+  「明早」：文字框里的话记成一条，第二天早上第一次碰电脑键盘时，morning-mail 把攒下的
+  全发成一封邮件、发完删掉；一条都没记就不发。
 
 怎么调:
   clip_bridge                起服务，默认 :8088，监听 0.0.0.0（手机能连）
@@ -144,6 +151,7 @@ func usage() {
   记录   $HOME/.local/share/clip_bridge/items.jsonl（一行一条）
   排期   $HOME/.local/share/clip_bridge/later.json + later/<id>/（「明天发邮件」的快照，
          发完第二封自动删）
+  明早   $HOME/.local/share/clip_bridge/morning.json（「明早」记的，发了才删，不受 24 小时管）
   可用 CLIP_BRIDGE_DATA_DIR 环境变量或 -data 改。页面上删除 = 连文件一起删。
   传上来满 24 小时（-ttl）自动删，跟点「删除」一样：记录和文件都没了，别处不留备份。
   点过「明天发邮件」的那份快照不受影响，照样按时发，发完第二封才删。
