@@ -57,7 +57,7 @@ const help = `beici —— 背单词（默认 :8097）
   念的是「假名」那栏（没有才念日文，免得汉字念错），几种说法用「/」隔开的念成「すこし、ちょっと」。
   交给谷歌语音合成（声音 -voice，默认 ja-JP-Chirp3-HD-Achernar；密钥读 -env 文件里的 GOOGLE_TTS_API_KEY，
   默认 ~/go-projects/mini-tools/.env），mp3 存在 -data 下的 audio/，一个读音只合一次、以后都放存着的。
-  起服务后后台按课的顺序把所有词合好（-warm=false 关掉），三千来个词一共一万多字，谷歌每月头 100 万字免费。
+  起服务后后台按课的顺序把所有词合好（-warm=false 关掉；谷歌这个声音一分钟只让合两百来个，所以一秒最多 2.5 个，二十来分钟合完），三千来个词一共一万多字，谷歌每月头 100 万字免费。
   要走梯子：服务单元里设了 HTTPS_PROXY。合不了就不念，不耽误背。
 
 存在哪：
@@ -727,6 +727,11 @@ type errBadKey struct{ msg string }
 
 func (e errBadKey) Error() string { return e.msg }
 
+// errRateLimited：撞上谷歌每分钟的限额（429），歇一会儿就好，不算失败。
+type errRateLimited struct{ msg string }
+
+func (e errRateLimited) Error() string { return e.msg }
+
 func (s *server) synth(ctx context.Context, text string) (string, error) {
 	p := s.audioPath(text)
 	if _, err := os.Stat(p); err == nil {
@@ -754,8 +759,11 @@ func (s *server) synth(ctx context.Context, text string) (string, error) {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
 		msg := fmt.Sprintf("谷歌语音合成 %d：%s", resp.StatusCode, strings.TrimSpace(string(b[:min(len(b), 300)])))
-		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusUnauthorized:
 			return "", errBadKey{msg}
+		case http.StatusTooManyRequests:
+			return "", errRateLimited{msg}
 		}
 		return "", errors.New(msg)
 	}
@@ -828,7 +836,8 @@ func (s *server) handleAudio(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "a.mp3", st.ModTime(), f)
 }
 
-// 后台按课的顺序把还没合的读音合好，同时 4 个。连不上就等 2 分钟再试；密钥不对直接停。
+// 后台按课的顺序把还没合的读音合好。谷歌这个声音一分钟只让合两百来个，所以全局一秒最多 2.5 个；
+// 撞上限额就歇一分钟接着来（不算失败）；连不上等 2 分钟重试，同一个词三次不行就跳过（翻开时再当场合）；密钥不对直接停。
 func (s *server) warmAudio() {
 	if s.ttsKey == "" {
 		log.Printf("后台合成读音：%v（%s），不念", errNoKey, expand(*envFile))
@@ -853,46 +862,57 @@ func (s *server) warmAudio() {
 	}
 	log.Printf("后台合成读音：还差 %d 个，共 %d 字", len(todo), chars)
 	start := time.Now()
+	tick := time.NewTicker(400 * time.Millisecond)
+	defer tick.Stop()
 	jobs := make(chan string)
 	var mu sync.Mutex
 	done, failed, stop := 0, 0, false
 	var wg sync.WaitGroup
-	for n := 0; n < 4; n++ {
+	for n := 0; n < 2; n++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for t := range jobs {
-				for try := 1; ; try++ {
+				tries := 0
+				for {
 					mu.Lock()
 					quit := stop
 					mu.Unlock()
 					if quit {
 						break
 					}
+					<-tick.C
 					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 					_, err := s.synth(ctx, t)
 					cancel()
-					mu.Lock()
 					var bad errBadKey
-					switch {
-					case err == nil:
+					var limited errRateLimited
+					if errors.As(err, &limited) {
+						log.Printf("后台合成读音：撞上谷歌每分钟的限额，歇一分钟（已合好 %d 个）", done)
+						time.Sleep(65 * time.Second)
+						continue
+					}
+					mu.Lock()
+					if err == nil {
 						done++
 						if done%500 == 0 {
 							log.Printf("后台合成读音：合好 %d/%d，用了 %v", done, len(todo), time.Since(start).Round(time.Second))
 						}
-					case errors.As(err, &bad):
+					} else if errors.As(err, &bad) {
 						if !stop {
 							log.Printf("后台合成读音停了：%v", err)
 						}
 						stop = true
-					case try < 3:
-						mu.Unlock()
-						log.Printf("合成失败（第 %d 次，2 分钟后再试）：%v —— %s", try, err, t)
-						time.Sleep(2 * time.Minute)
-						continue
-					default:
+					} else {
+						tries++
+						if tries < 3 {
+							mu.Unlock()
+							log.Printf("合成失败（第 %d 次，2 分钟后再试）：%v —— %s", tries, err, t)
+							time.Sleep(2 * time.Minute)
+							continue
+						}
 						failed++
-						log.Printf("合成失败，跳过：%v —— %s", err, t)
+						log.Printf("合成失败，跳过（翻开时再当场合）：%v —— %s", err, t)
 					}
 					mu.Unlock()
 					break
