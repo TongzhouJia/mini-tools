@@ -39,6 +39,7 @@ h1{margin:0;font-size:34px;letter-spacing:3px}
 .done-note{color:var(--green2);font-weight:800;font-size:19px;padding:14px 0}
 .lesson-name{font-size:46px;font-weight:800;margin:14px 0 8px;line-height:1.1}
 .count{display:inline-block;font-size:16px;font-weight:700;color:var(--teal2);background:#e6f8f6;border-radius:999px;padding:6px 14px}
+#todayN{color:var(--amber2);background:#fff3df;margin-left:6px}
 .hint{color:var(--sub);font-size:15px;margin:12px 0 0}
 .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin-top:22px}
 .pill{border-radius:20px;padding:16px 8px 14px;text-align:center;color:#fff;box-shadow:0 8px 18px rgba(0,0,0,.08)}
@@ -178,9 +179,10 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
         <div class="label">下一课</div>
         <div class="lesson-name" id="nextName"></div>
         <span class="count" id="nextN" hidden></span>
-        <div class="hint" id="lessonHint" hidden>先把左边的复习做完，再学新的</div>
+        <span class="count" id="todayN" hidden></span>
+        <div class="hint" id="lessonHint" hidden></div>
       </div>
-      <button class="btn teal" id="startLesson" hidden>学这一课 <kbd id="lessonKey">回车</kbd></button>
+      <button class="btn teal" id="startLesson" hidden><span id="lessonBtnText">学这一课</span> <kbd id="lessonKey">回车</kbd></button>
     </div>
   </div>
 
@@ -275,6 +277,7 @@ const RIBBON = {look:['第一遍 · 挑出完全会的','r-first'], round1:['第
   review:['复习','r-review'], relearn:['再看一次','r-again']};
 const WEEK = ['日','一','二','三','四','五','六'];
 const GUARD_MS = 300;  // 翻开后这么久之内按的不算：连按两下得先看一眼答案
+const DAILY = 3;       // 一天学几课新课。多学一课＝往后一个月多出八九十次复习，所以够了就提示去写句子
 
 let H = null;   // 首页数据
 let S = null;   // 正在背的这一轮
@@ -374,10 +377,15 @@ async function loadHome(){
     $('#nextN').hidden = true;
     $('#startLesson').hidden = true;
   }
-  const busy = H.due > 0 && !!H.next;
-  $('#lessonHint').hidden = !busy;
-  $('#startLesson').classList.toggle('soft', busy);
-  $('#lessonKey').hidden = busy;           // 有复习时回车先开复习
+  const busy = H.due > 0 && !!H.next;                                // 有复习：回车先开复习
+  const enough = !busy && !!H.next && H.todayParts >= DAILY;          // 今天的课学够了：回车不再开新课
+  $('#lessonHint').hidden = !(busy || enough);
+  $('#lessonHint').textContent = busy ? '先把左边的复习做完，再学新的' : '今天的 ' + DAILY + ' 课学完了，接着去写句子吧';
+  $('#startLesson').classList.toggle('soft', busy || enough);
+  $('#lessonBtnText').textContent = enough ? '还想学就再来一课' : '学这一课';
+  $('#lessonKey').hidden = busy || enough;
+  $('#todayN').hidden = !H.todayParts;
+  $('#todayN').textContent = '今天学了 ' + H.todayParts + '/' + DAILY + ' 课';
   $('#sLearn').textContent = H.learning;
   $('#sDone').textContent = H.done;
   $('#sKnown').textContent = H.known;
@@ -391,7 +399,7 @@ async function loadHome(){
 
 function homePrimary(){
   if (!H) return;
-  if (H.due > 0) startReview(); else if (H.next) startLesson();
+  if (H.due > 0) startReview(); else if (H.next && H.todayParts < DAILY) startLesson();
 }
 
 // ---------- 开一轮 ----------
@@ -599,7 +607,8 @@ async function summary(){
   try { H = await api('/api/home'); } catch(e){ return; }
   const nb = $('#sumNext');
   if (H.due > 0){ nb.innerHTML = '去复习（' + H.due + ' 个） <kbd>回车</kbd>'; nb.onclick = startReview; nb.hidden = false; }
-  else if (H.next){ nb.innerHTML = (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课 <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
+  else if (H.next && H.todayParts < DAILY){ nb.innerHTML = (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课 <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
+  else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + '今天的 ' + DAILY + ' 课学完了，接着去写句子吧。'; }
 }
 
 // ---------- 按钮和键盘 ----------

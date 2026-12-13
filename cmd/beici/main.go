@@ -40,6 +40,8 @@ const help = `beici —— 背单词（默认 :8097）
     想起来了往后挪一格，第五格再想起来就毕业、不再出现；没想起来就回到「明天」，
     这一轮里隔几张再看一次（最多两次；后面剩不到 5 张就不再看，免得几个词原地绕圈）。
   · 首页「最近 7 天复习想起来几成」：七成以上＝第一天学得够；不到一半＝第一天过得太快。
+  · 一天 3 课新课（页面里的 DAILY）：学够了首页和结束页提示去写句子，回车不再开第 4 课（想学还能点）。
+    多学一课不是今天多花几分钟，是往后一个月多出八九十次复习。
   · 一天从凌晨 4 点算起（4 点前学的算前一天）。
 
 键盘（一只手就够，另一只手握鼠标）：
@@ -451,12 +453,17 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		Fresh    int         `json:"fresh"`
 		Skipped  int         `json:"skipped"`
 		Next     *nextLesson `json:"next"`
-		Recent   dayStat     `json:"recent"` // 最近 7 天（含今天）复习想起来几个、没想起来几个
+		Recent   dayStat     `json:"recent"`     // 最近 7 天（含今天）复习想起来几个、没想起来几个
+		TodayNew int         `json:"todayParts"` // 今天开了几课新课（有词是今天过第一遍的课）
 	}{Today: t, Total: len(words), Skipped: skipped}
 	left, size := map[int]int{}, map[int]int{}
+	todayParts := map[int]bool{}
 	for _, wd := range words {
 		size[wd.Part]++
 		st := s.state[wd.ID]
+		if st != nil && st.First == t {
+			todayParts[wd.Part] = true
+		}
 		switch {
 		case st == nil:
 			out.Fresh++
@@ -486,6 +493,7 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 			out.Recent.Bad += d.Bad
 		}
 	}
+	out.TodayNew = len(todayParts)
 	writeJSON(w, out)
 }
 
