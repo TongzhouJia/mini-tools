@@ -111,6 +111,7 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .ja{font-size:clamp(40px,7vw,84px);font-weight:800;line-height:1.2;color:#2c2320;word-break:break-word;cursor:pointer}
 .ja:hover{color:#5a3f33}
 .kana{font-size:clamp(20px,2.6vw,30px);color:var(--sub);font-weight:600}
+.replay{font-size:13px;color:#c4ae9e;font-weight:600}
 .dots{margin-top:14px}
 .dotrow{display:flex;gap:9px;justify-content:center}
 .dot{width:15px;height:15px;border-radius:50%;background:#f1e5da}
@@ -224,8 +225,9 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
     <div class="zh" id="zh" lang="zh-CN"></div>
     <div class="answer">
       <div class="sep"></div>
-      <div class="ja" id="ja" lang="ja" title="点一下再念一遍"></div>
+      <div class="ja" id="ja" lang="ja" title="点一下或按 R 再念一遍"></div>
       <div class="kana" id="kana" lang="ja"></div>
+      <div class="replay">R 再听一遍</div>
       <div class="dots" id="dots"></div>
     </div>
   </div>
@@ -652,6 +654,7 @@ document.addEventListener('keydown', e => {
     answer(isEnter);                                   // 翻开了：空格＝左边，回车＝右边
     return;
   }
+  if (k === 'KeyR'){ e.preventDefault(); if (S.revealed) speak(S.queue[S.idx]); return; }  // 没翻开时不念，免得听出答案
   if (k === 'KeyZ'){ e.preventDefault(); undo(); return; }
   if (k === 'Escape'){ quit(); }
 });
