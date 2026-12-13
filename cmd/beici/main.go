@@ -1,0 +1,697 @@
+// beici: 背单词——一课一课过「按份拆分」里的日语词，按「想起来往后挪一格、没想起来明天再来」排哪天复习。
+package main
+
+import (
+	_ "embed"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed index.html
+var indexHTML []byte
+
+const help = `beici —— 背单词（默认 :8097，局域网能连，手机也能开）
+
+干什么：
+  把「日语/词句/按份拆分」里的词一课一课拿来背，哪天复习哪个词它自己排，你只管点「想起来了／没想起来」。
+  · 学新课：先过一遍——看中文想日语，张嘴就来的点「本来就会」，以后不再出现；想不出来的点「要学」。
+    要学的当场再考两轮（每轮整课打乱，同一个词跟它上一回至少隔半轮），然后一律明天考。
+  · 复习：每个在学的词在五格里的一格：明天 → 隔 2 天 → 隔 4 天 → 隔 8 天 → 隔 16 天。
+    想起来了往后挪一格，第五格再想起来就毕业、不再出现；没想起来就回到「明天」，
+    这一轮里隔几张再看一次（最多两次；后面剩不到 5 张就不再看，免得几个词原地绕圈）。
+  · 一天从凌晨 4 点算起（4 点前学的算前一天）。
+
+词从哪来：
+  -dir 目录（默认 ~/Documents/我太想进步了🥺/日语/词句/按份拆分）里的 NNN.csv，表头要有 序号、份、日文、假名、中文
+  （类别 有就显示）。用「序号」认词，「份」就是第几课。只读不写，以后不用再去表里删会的。
+  中文只有斜杠的（～中に 这种词缀）看中文没法考，跳过。
+
+存在哪：
+  -data 目录（默认 ~/.local/share/beici）：
+    state.json       每个词的状态（本来就会／在学的哪一格、哪天考／毕业）。坏了服务就不起，免得把进度覆盖掉。
+    记录/日期.csv    每点一下记一行：时间、序号、课、日文、中文、哪一步、结果、之前、之后、下回哪天。
+
+用法：
+  beici                 起服务（平时归 systemd 用户单元 beici.service 管，开机自起）
+  浏览器开 http://localhost:8097/ ，手机开 http://<电脑的局域网 IP>:8097/
+  键盘：空格／回车 看答案；→ 或 J ＝想起来了／本来就会；← 或 F ＝没想起来／要学；Z 撤销上一下。
+  -today 2026-12-20     假装今天是这天（测试用）
+`
+
+var (
+	port    = flag.Int("port", 8097, "端口")
+	wordDir = flag.String("dir", "~/Documents/我太想进步了🥺/日语/词句/按份拆分", "词表目录（NNN.csv）")
+	dataDir = flag.String("data", "~/.local/share/beici", "进度和记录存这儿")
+	fakeDay = flag.String("today", "", "假装今天是这天，YYYY-MM-DD（测试用）")
+)
+
+// ---------- 排日子 ----------
+
+// 五格：在第 i 格的词，下回隔 gaps[i] 天考；新学的进第 0 格（明天）。第 4 格再想起来就毕业。
+var gaps = []int{1, 2, 4, 8, 16}
+
+var levelNames = []string{"明天", "隔2天", "隔4天", "隔8天", "隔16天"}
+
+const (
+	stKnown    = "known"    // 本来就会，不再出现
+	stLearning = "learning" // 在学，按格子排日子
+	stDone     = "done"     // 毕业，不再出现
+)
+
+type wordState struct {
+	Status  string `json:"status"`
+	Level   int    `json:"level"`
+	Due     string `json:"due,omitempty"`     // 下回哪天考
+	First   string `json:"first,omitempty"`   // 哪天开始学
+	Last    string `json:"last,omitempty"`    // 上回复习是哪天
+	Reviews int    `json:"reviews,omitempty"` // 复习考了几回（不算学新课那天的两轮）
+	Lapses  int    `json:"lapses,omitempty"`  // 复习时没想起来几回
+}
+
+func addDays(day string, n int) string {
+	t, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return day
+	}
+	return t.AddDate(0, 0, n).Format("2006-01-02")
+}
+
+// studyDay：凌晨 4 点前算前一天，熬夜学的不会被算成第二天。
+func studyDay(t time.Time) string { return t.Add(-4 * time.Hour).Format("2006-01-02") }
+
+func today() string {
+	if *fakeDay != "" {
+		return *fakeDay
+	}
+	return studyDay(time.Now())
+}
+
+func startLearning(day string) wordState {
+	return wordState{Status: stLearning, Level: 0, Due: addDays(day, gaps[0]), First: day}
+}
+
+// applyReview：复习时想起来往后挪一格（过了最后一格就毕业），没想起来回到第 0 格、明天再考。
+func applyReview(ws wordState, ok bool, day string) wordState {
+	ws.Reviews++
+	ws.Last = day
+	if !ok {
+		ws.Level = 0
+		ws.Lapses++
+		ws.Due = addDays(day, gaps[0])
+		return ws
+	}
+	ws.Level++
+	if ws.Level >= len(gaps) {
+		ws.Status = stDone
+		ws.Due = ""
+		return ws
+	}
+	ws.Due = addDays(day, gaps[ws.Level])
+	return ws
+}
+
+func cellName(ws *wordState) string {
+	if ws == nil {
+		return "新词"
+	}
+	switch ws.Status {
+	case stKnown:
+		return "本来就会"
+	case stDone:
+		return "毕业"
+	}
+	if ws.Level >= 0 && ws.Level < len(levelNames) {
+		return levelNames[ws.Level]
+	}
+	return ""
+}
+
+// ---------- 词表 ----------
+
+type word struct {
+	ID   string `json:"id"`
+	Part int    `json:"part"`
+	Ja   string `json:"ja"`
+	Kana string `json:"kana,omitempty"`
+	Zh   string `json:"zh"`
+	Cat  string `json:"cat,omitempty"`
+	row  int
+}
+
+func usableZh(s string) bool { return strings.Trim(s, "/／ 　") != "" }
+
+func loadWords(dir string) ([]word, int, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	var words []word
+	skipped := 0
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || strings.ToLower(filepath.Ext(name)) != ".csv" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			continue
+		}
+		ws, sk, err := loadFile(filepath.Join(dir, name))
+		if err != nil {
+			log.Printf("[跳过] %s：%v", name, err)
+			continue
+		}
+		words = append(words, ws...)
+		skipped += sk
+	}
+	sort.SliceStable(words, func(i, j int) bool {
+		if words[i].Part != words[j].Part {
+			return words[i].Part < words[j].Part
+		}
+		return words[i].row < words[j].row
+	})
+	return words, skipped, nil
+}
+
+func loadFile(path string) ([]word, int, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\ufeff")))
+	r.FieldsPerRecord = -1
+	recs, err := r.ReadAll()
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(recs) == 0 {
+		return nil, 0, nil
+	}
+	col := map[string]int{}
+	for i, h := range recs[0] {
+		col[strings.TrimSpace(h)] = i
+	}
+	for _, need := range []string{"序号", "日文", "中文"} {
+		if _, ok := col[need]; !ok {
+			return nil, 0, fmt.Errorf("表头缺「%s」", need)
+		}
+	}
+	get := func(rec []string, name string) string {
+		i, ok := col[name]
+		if !ok || i >= len(rec) {
+			return ""
+		}
+		return strings.TrimSpace(rec[i])
+	}
+	// 「份」没写就用文件名开头的数字
+	filePart := 0
+	base := filepath.Base(path)
+	for i := 0; i < len(base) && base[i] >= '0' && base[i] <= '9'; i++ {
+		filePart = filePart*10 + int(base[i]-'0')
+	}
+	var out []word
+	skipped := 0
+	for i, rec := range recs[1:] {
+		id, ja := get(rec, "序号"), get(rec, "日文")
+		if id == "" || ja == "" {
+			continue
+		}
+		zh := get(rec, "中文")
+		if !usableZh(zh) {
+			skipped++
+			continue
+		}
+		part, err := strconv.Atoi(get(rec, "份"))
+		if err != nil || part == 0 {
+			part = filePart
+		}
+		kana := get(rec, "假名")
+		if kana == ja {
+			kana = ""
+		}
+		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), row: i})
+	}
+	return out, skipped, nil
+}
+
+// ---------- 服务 ----------
+
+type undoEntry struct {
+	ID   string
+	Prev *wordState // nil＝这个词原来没记录
+}
+
+type server struct {
+	dir, data string
+	mu        sync.Mutex
+	state     map[string]*wordState
+	last      *undoEntry // 只记最近一下改了状态的（过一遍、复习）；当天两轮和「再看一次」不改状态
+}
+
+func (s *server) statePath() string { return filepath.Join(s.data, "state.json") }
+
+type stateFile struct {
+	Words map[string]*wordState `json:"words"`
+}
+
+func (s *server) load() error {
+	b, err := os.ReadFile(s.statePath())
+	if errors.Is(err, os.ErrNotExist) {
+		s.state = map[string]*wordState{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var f stateFile
+	if err := json.Unmarshal(b, &f); err != nil {
+		return fmt.Errorf("%s 读不懂（%v），先别动它，找我看看", s.statePath(), err)
+	}
+	if f.Words == nil {
+		f.Words = map[string]*wordState{}
+	}
+	s.state = f.Words
+	return nil
+}
+
+func (s *server) save() error {
+	b, err := json.MarshalIndent(stateFile{Words: s.state}, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := s.statePath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.statePath())
+}
+
+func (s *server) words() ([]word, int) {
+	ws, skipped, err := loadWords(s.dir)
+	if err != nil {
+		log.Printf("读词表：%v", err)
+	}
+	return ws, skipped
+}
+
+func (s *server) find(id string) (word, bool) {
+	ws, _ := s.words()
+	for _, w := range ws {
+		if w.ID == id {
+			return w, true
+		}
+	}
+	return word{}, false
+}
+
+var logHeader = []string{"时间", "序号", "课", "日文", "中文", "哪一步", "结果", "之前", "之后", "下回哪天"}
+
+func (s *server) logLine(w word, step, result string, before, after *wordState) {
+	dir := filepath.Join(s.data, "记录")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("记录目录建不了：%v", err)
+		return
+	}
+	path := filepath.Join(dir, today()+".csv")
+	_, statErr := os.Stat(path)
+	isNew := errors.Is(statErr, os.ErrNotExist)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		log.Printf("记录写不了：%v", err)
+		return
+	}
+	defer f.Close()
+	if isNew {
+		f.WriteString("\ufeff")
+	}
+	cw := csv.NewWriter(f)
+	if isNew {
+		cw.Write(logHeader)
+	}
+	due := ""
+	if after != nil {
+		due = after.Due
+	}
+	cw.Write([]string{time.Now().Format("15:04:05"), w.ID, strconv.Itoa(w.Part), w.Ja, w.Zh, step, result, cellName(before), cellName(after), due})
+	cw.Flush()
+}
+
+func clone(ws *wordState) *wordState {
+	if ws == nil {
+		return nil
+	}
+	c := *ws
+	return &c
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readBody(r *http.Request, v any) error {
+	if r.Method != http.MethodPost {
+		return errors.New("要用 POST")
+	}
+	return json.NewDecoder(r.Body).Decode(v)
+}
+
+type nextLesson struct {
+	Part int `json:"part"`
+	Left int `json:"left"` // 这课还没过的
+	Size int `json:"size"` // 这课一共几个
+}
+
+func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
+	words, skipped := s.words()
+	t := today()
+	tm := addDays(t, 1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := struct {
+		Today    string      `json:"today"`
+		Due      int         `json:"due"`
+		Tomorrow int         `json:"tomorrow"`
+		Total    int         `json:"total"`
+		Known    int         `json:"known"`
+		Learning int         `json:"learning"`
+		Done     int         `json:"done"`
+		Fresh    int         `json:"fresh"`
+		Skipped  int         `json:"skipped"`
+		Next     *nextLesson `json:"next"`
+	}{Today: t, Total: len(words), Skipped: skipped}
+	left, size := map[int]int{}, map[int]int{}
+	for _, wd := range words {
+		size[wd.Part]++
+		st := s.state[wd.ID]
+		switch {
+		case st == nil:
+			out.Fresh++
+			left[wd.Part]++
+		case st.Status == stKnown:
+			out.Known++
+		case st.Status == stDone:
+			out.Done++
+		default:
+			out.Learning++
+			if st.Due <= t {
+				out.Due++
+			} else if st.Due == tm {
+				out.Tomorrow++
+			}
+		}
+	}
+	for _, wd := range words { // words 按课排好了，第一个还有没过的词的课就是下一课
+		if left[wd.Part] > 0 {
+			out.Next = &nextLesson{Part: wd.Part, Left: left[wd.Part], Size: size[wd.Part]}
+			break
+		}
+	}
+	writeJSON(w, out)
+}
+
+type wordOut struct {
+	word
+	Level  int `json:"level"`
+	Lapses int `json:"lapses,omitempty"`
+}
+
+func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
+	words, _ := s.words()
+	t := today()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []wordOut{}
+	for _, wd := range words {
+		if st := s.state[wd.ID]; st != nil && st.Status == stLearning && st.Due <= t {
+			out = append(out, wordOut{word: wd, Level: st.Level, Lapses: st.Lapses})
+		}
+	}
+	writeJSON(w, out)
+}
+
+func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
+	words, _ := s.words()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	part, size := 0, 0
+	for _, wd := range words {
+		if s.state[wd.ID] == nil {
+			part = wd.Part
+			break
+		}
+	}
+	out := struct {
+		Part  int    `json:"part"`
+		Size  int    `json:"size"`
+		Words []word `json:"words"`
+	}{Words: []word{}}
+	if part == 0 {
+		writeJSON(w, out)
+		return
+	}
+	for _, wd := range words {
+		if wd.Part != part {
+			continue
+		}
+		size++
+		if s.state[wd.ID] == nil {
+			out.Words = append(out.Words, wd)
+		}
+	}
+	out.Part, out.Size = part, size
+	writeJSON(w, out)
+}
+
+// 过一遍：本来就会 / 要学
+func (s *server) handleMark(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID     string `json:"id"`
+		Action string `json:"action"` // known / learn
+	}
+	if err := readBody(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wd, ok := s.find(in.ID)
+	if !ok {
+		fail(w, http.StatusNotFound, "词表里没有序号 "+in.ID)
+		return
+	}
+	t := today()
+	var ns wordState
+	result := ""
+	switch in.Action {
+	case "known":
+		ns = wordState{Status: stKnown, First: t}
+		result = "本来就会"
+	case "learn":
+		ns = startLearning(t)
+		result = "要学"
+	default:
+		fail(w, http.StatusBadRequest, "action 只能是 known 或 learn")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := clone(s.state[in.ID])
+	s.state[in.ID] = &ns
+	if err := s.save(); err != nil {
+		s.state[in.ID] = prev
+		if prev == nil {
+			delete(s.state, in.ID)
+		}
+		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
+		return
+	}
+	s.last = &undoEntry{ID: in.ID, Prev: prev}
+	s.logLine(wd, "过一遍", result, prev, &ns)
+	writeJSON(w, ns)
+}
+
+var stepNames = map[string]string{"round1": "第1轮", "round2": "第2轮", "relearn": "再看一次", "review": "复习"}
+
+func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID   string `json:"id"`
+		OK   bool   `json:"ok"`
+		Step string `json:"step"`
+	}
+	if err := readBody(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stepName, known := stepNames[in.Step]
+	if !known {
+		fail(w, http.StatusBadRequest, "step 不认识："+in.Step)
+		return
+	}
+	wd, ok := s.find(in.ID)
+	if !ok {
+		fail(w, http.StatusNotFound, "词表里没有序号 "+in.ID)
+		return
+	}
+	result := "没想起来"
+	if in.OK {
+		result = "想起来了"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.state[in.ID]
+	if in.Step != "review" { // 当天两轮、再看一次：只记一笔，不挪格子
+		s.last = nil
+		s.logLine(wd, stepName, result, cur, cur)
+		if cur == nil {
+			writeJSON(w, map[string]any{})
+			return
+		}
+		writeJSON(w, cur)
+		return
+	}
+	if cur == nil || cur.Status != stLearning {
+		fail(w, http.StatusConflict, "「"+wd.Ja+"」不在复习里（"+cellName(cur)+"）")
+		return
+	}
+	t := today()
+	if cur.Due > t { // 手机电脑两边开着、同一个词点了两回，第二回别再往后挪
+		fail(w, http.StatusConflict, "「"+wd.Ja+"」"+cur.Due+" 才到日子，刚才已经记过了")
+		return
+	}
+	prev := clone(cur)
+	ns := applyReview(*cur, in.OK, t)
+	s.state[in.ID] = &ns
+	if err := s.save(); err != nil {
+		s.state[in.ID] = prev
+		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
+		return
+	}
+	s.last = &undoEntry{ID: in.ID, Prev: prev}
+	s.logLine(wd, stepName, result, prev, &ns)
+	writeJSON(w, ns)
+}
+
+func (s *server) handleUndo(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := readBody(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last == nil || s.last.ID != in.ID {
+		fail(w, http.StatusConflict, "没有能撤的")
+		return
+	}
+	cur := clone(s.state[in.ID])
+	if s.last.Prev == nil {
+		delete(s.state, in.ID)
+	} else {
+		s.state[in.ID] = clone(s.last.Prev)
+	}
+	if err := s.save(); err != nil {
+		if cur == nil {
+			delete(s.state, in.ID)
+		} else {
+			s.state[in.ID] = cur
+		}
+		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
+		return
+	}
+	if wd, ok := s.find(in.ID); ok {
+		s.logLine(wd, "撤销", "", cur, s.state[in.ID])
+	}
+	s.last = nil
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (r *statusRecorder) WriteHeader(c int) { r.code = c; r.ResponseWriter.WriteHeader(c) }
+
+func logged(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		rec := &statusRecorder{ResponseWriter: w, code: 200}
+		start := time.Now()
+		h.ServeHTTP(rec, r)
+		if rec.code >= 400 {
+			log.Printf("%s %s → %d（%v）", r.Method, r.URL.Path, rec.code, time.Since(start).Round(time.Millisecond))
+		}
+	})
+}
+
+func expand(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(h, p[2:])
+		}
+	}
+	return p
+}
+
+func main() {
+	flag.Usage = func() { fmt.Fprint(os.Stderr, help, "\n开关：\n"); flag.PrintDefaults() }
+	for _, a := range os.Args[1:] {
+		if a == "help" {
+			flag.Usage()
+			return
+		}
+	}
+	flag.Parse()
+	if *fakeDay != "" {
+		if _, err := time.Parse("2006-01-02", *fakeDay); err != nil {
+			log.Fatalf("-today 要写成 2026-12-20 这样：%v", err)
+		}
+	}
+
+	s := &server{dir: expand(*wordDir), data: expand(*dataDir)}
+	if err := os.MkdirAll(s.data, 0o755); err != nil {
+		log.Fatalf("建不了数据目录：%v", err)
+	}
+	if err := s.load(); err != nil {
+		log.Fatalf("进度读不了：%v", err)
+	}
+	words, skipped := s.words()
+	log.Printf("背单词 在 0.0.0.0:%d；词表 %s（%d 个词，跳过 %d 个没中文的）；进度 %s（%d 个有记录）",
+		*port, s.dir, len(words), skipped, s.statePath(), len(s.state))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/home", s.handleHome)
+	mux.HandleFunc("/api/review", s.handleReview)
+	mux.HandleFunc("/api/lesson", s.handleLesson)
+	mux.HandleFunc("/api/mark", s.handleMark)
+	mux.HandleFunc("/api/answer", s.handleAnswer)
+	mux.HandleFunc("/api/undo", s.handleUndo)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(indexHTML)
+	})
+	log.Fatal(http.ListenAndServe(fmt.Sprintf("0.0.0.0:%d", *port), logged(mux)))
+}
