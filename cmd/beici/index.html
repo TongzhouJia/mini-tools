@@ -2,8 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#fdeadb">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>背单词</title>
 <style>
 :root{
@@ -16,124 +15,147 @@
   --amber1:#ffcc55; --amber2:#ff9b2f;
   --orange1:#ffb36b; --orange2:#ff6f61;
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{touch-action:manipulation}
+*{box-sizing:border-box}
 html,body{margin:0}
 body{min-height:100vh;color:var(--ink);
   font-family:"Ubuntu Sans","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-  background:linear-gradient(165deg,var(--bg1) 0%,var(--bg2) 100%) fixed}
+  background:linear-gradient(160deg,var(--bg1) 0%,var(--bg2) 100%) fixed}
 [lang=ja]{font-family:"Noto Sans CJK JP","Noto Sans JP","Hiragino Sans","Yu Gothic",sans-serif}
 [hidden]{display:none !important}
-.wrap{max-width:560px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom))}
-button{font:inherit;touch-action:manipulation}
+button{font:inherit}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 40px 48px}
 
 /* ---------- 首页 ---------- */
-.top{display:flex;align-items:baseline;justify-content:space-between;margin:8px 4px 2px}
-h1{margin:0;font-size:26px;letter-spacing:2px}
-.date{color:var(--sub);font-size:14px}
-.card{background:#fff;border-radius:24px;padding:20px;margin:14px 0;box-shadow:0 10px 28px rgba(150,90,50,.10)}
-.label{color:var(--sub);font-size:14px;font-weight:600;letter-spacing:.5px}
-.hero{text-align:center;padding:24px 20px 22px}
-.big{font-size:68px;font-weight:800;line-height:1.05;margin:6px 0 16px;
+.top{display:flex;align-items:baseline;justify-content:space-between;margin:4px 4px 0}
+h1{margin:0;font-size:34px;letter-spacing:3px}
+.date{color:var(--sub);font-size:16px}
+.card{background:#fff;border-radius:26px;padding:26px 28px;box-shadow:0 12px 32px rgba(150,90,50,.10)}
+.label{color:var(--sub);font-size:15px;font-weight:700;letter-spacing:.5px}
+.home-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:22px}
+.home-grid .card{display:flex;flex-direction:column;justify-content:space-between;min-height:290px}
+.big{font-size:104px;font-weight:800;line-height:1;margin:14px 0 18px;
   background:linear-gradient(135deg,var(--coral1),var(--coral2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .big.zero{background:linear-gradient(135deg,var(--green1),var(--green2));-webkit-background-clip:text;background-clip:text}
-.done-note{color:var(--green2);font-weight:700;font-size:17px}
-.lesson-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
-.lesson-name{font-size:24px;font-weight:800;margin-top:4px}
-.count{font-size:15px;font-weight:700;color:var(--teal2);background:#e6f8f6;border-radius:999px;padding:6px 12px;white-space:nowrap}
-.hint{color:var(--sub);font-size:14px;margin:-4px 0 12px}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0 6px}
-.pill{border-radius:18px;padding:12px 6px 10px;text-align:center;color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.08)}
-.pill b{display:block;font-size:22px;line-height:1.1}
-.pill span{font-size:12.5px;opacity:.95}
+.done-note{color:var(--green2);font-weight:800;font-size:19px;padding:14px 0}
+.lesson-name{font-size:46px;font-weight:800;margin:14px 0 8px;line-height:1.1}
+.count{display:inline-block;font-size:16px;font-weight:700;color:var(--teal2);background:#e6f8f6;border-radius:999px;padding:6px 14px}
+.hint{color:var(--sub);font-size:15px;margin:12px 0 0}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin-top:22px}
+.pill{border-radius:20px;padding:16px 8px 14px;text-align:center;color:#fff;box-shadow:0 8px 18px rgba(0,0,0,.08)}
+.pill b{display:block;font-size:30px;line-height:1.1}
+.pill span{font-size:14px;opacity:.95}
 .p-learn{background:linear-gradient(135deg,var(--amber1),var(--amber2))}
 .p-done{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .p-known{background:linear-gradient(135deg,var(--teal1),var(--teal2))}
 .p-fresh{background:linear-gradient(135deg,#c9b8aa,#a8917f)}
-.tomorrow{text-align:center;color:var(--sub);font-size:14px;margin:8px 0 0;min-height:20px}
-.rule p{margin:12px 0 0;color:var(--sub);font-size:14.5px;line-height:1.6}
-.ladder{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
-.step{font-size:13.5px;font-weight:700;color:#fff;background:var(--c);border-radius:999px;padding:5px 10px}
-.ladder i{font-style:normal;color:#cdb8a8;font-size:13px}
-.pair{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.p-recall{background:linear-gradient(135deg,var(--green1),var(--green2))}
+.caption{color:var(--sub);font-size:14.5px;margin:12px 4px 0;line-height:1.6}
+.rule{margin-top:22px}
+.rule p{margin:12px 0 0;color:var(--sub);font-size:15px;line-height:1.7}
+.ladder{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.pair{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.step{font-size:14.5px;font-weight:700;color:#fff;background:var(--c);border-radius:999px;padding:6px 12px}
+.ladder i{font-style:normal;color:#cdb8a8;font-size:14px}
 .step.grad{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 
 /* ---------- 按钮 ---------- */
-.btn{border:0;border-radius:18px;padding:16px 18px;font-size:18px;font-weight:800;color:#fff;cursor:pointer;width:100%;
-  display:flex;align-items:center;justify-content:center;gap:10px;transition:transform .08s ease,box-shadow .2s,opacity .2s;letter-spacing:1px}
-.btn:active{transform:scale(.97)}
+.btn{border:0;border-radius:18px;padding:17px 20px;font-size:19px;font-weight:800;color:#fff;cursor:pointer;width:100%;
+  display:flex;align-items:center;justify-content:center;gap:12px;transition:transform .08s ease,box-shadow .2s,opacity .2s,filter .2s;letter-spacing:1px}
+.btn:hover{filter:brightness(1.04)}
+.btn:active{transform:scale(.98)}
 .btn:disabled{opacity:.6}
 .coral{background:linear-gradient(135deg,var(--coral1),var(--coral2));box-shadow:0 9px 20px rgba(255,93,125,.33)}
 .teal{background:linear-gradient(135deg,var(--teal1),var(--teal2));box-shadow:0 9px 20px rgba(19,162,207,.28)}
 .teal.soft{background:#e8f7f5;color:var(--teal2);box-shadow:none}
 .neg{background:linear-gradient(135deg,var(--orange1),var(--orange2));box-shadow:0 9px 20px rgba(255,111,97,.30)}
 .pos{background:linear-gradient(135deg,var(--green1),var(--green2));box-shadow:0 9px 20px rgba(31,178,107,.28)}
+.learn{background:linear-gradient(135deg,var(--amber1),var(--amber2));box-shadow:0 9px 20px rgba(255,155,47,.30)}
+.know{background:linear-gradient(135deg,var(--purple1),var(--purple2));box-shadow:0 9px 20px rgba(116,85,240,.30)}
 .ghost{background:rgba(255,255,255,.75);color:var(--ink);box-shadow:none;border:1px solid var(--line)}
-kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(255,255,255,.28);border-radius:6px;padding:3px 6px;letter-spacing:0}
-@media (hover:none){kbd{display:none}}
+kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,255,.3);border:1px solid rgba(255,255,255,.45);
+  border-bottom-width:3px;border-radius:7px;padding:4px 8px;letter-spacing:0}
+.ghost kbd,.teal.soft kbd{background:var(--soft);border-color:var(--line)}
 
 /* ---------- 背的时候 ---------- */
-.bar{display:flex;align-items:center;gap:12px;margin:6px 0 10px}
-.icon{width:42px;height:42px;border-radius:50%;border:0;background:#fff;color:var(--sub);font-size:24px;line-height:1;cursor:pointer;
+.sess{max-width:940px;margin:0 auto}
+.bar{display:flex;align-items:center;gap:14px;margin:0 0 12px}
+.icon{width:46px;height:46px;border-radius:50%;border:0;background:#fff;color:var(--sub);font-size:26px;line-height:1;cursor:pointer;
   box-shadow:0 4px 12px rgba(150,90,50,.12);flex:none}
-.phase{flex:1;font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.prog{color:var(--sub);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
-.track{height:8px;border-radius:99px;background:rgba(255,255,255,.7);overflow:hidden}
+.title{flex:1;font-weight:800;font-size:20px}
+.prog{color:var(--sub);font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
+.track{height:9px;border-radius:99px;background:rgba(255,255,255,.75);overflow:hidden}
 .fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--teal1),var(--green1));transition:width .25s ease}
-.tip{color:var(--sub);font-size:14px;line-height:1.55;margin:12px 4px 0;min-height:22px}
-.flash{min-height:min(46vh,360px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:26px 20px;position:relative}
+.tip{color:var(--sub);font-size:15px;line-height:1.6;margin:14px 4px 14px;min-height:24px}
+.flash{min-height:min(56vh,520px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+  gap:12px;padding:70px 30px 34px;position:relative;transition:background .25s}
+.flash.first{background:linear-gradient(180deg,#f7f2ff,#fff 60%);box-shadow:0 12px 32px rgba(116,85,240,.12),inset 0 0 0 2px #e6dcff}
 .flash.enter{animation:enter .22s ease-out}
-@keyframes enter{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
-.meta{position:absolute;top:16px;left:18px;right:18px;display:flex;justify-content:space-between;align-items:center}
-.tag{font-size:12.5px;font-weight:800;color:#fff;border-radius:999px;padding:4px 10px}
+@keyframes enter{from{opacity:.25;transform:translateY(8px)}to{opacity:1;transform:none}}
+.meta{position:absolute;top:20px;left:24px;right:24px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.meta .from{justify-self:end}
+.tag{justify-self:start;font-size:13px;font-weight:800;color:#fff;border-radius:999px;padding:5px 11px}
 .c-kanji{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .c-wago{background:linear-gradient(135deg,var(--coral1),var(--coral2))}
 .c-kata{background:linear-gradient(135deg,var(--teal1),var(--teal2))}
-.from{font-size:13px;color:var(--sub);font-weight:600}
-.zh{font-size:clamp(24px,7vw,32px);font-weight:800;line-height:1.4;margin-top:12px;word-break:break-word}
-.answer{visibility:hidden;display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:6px}
+.ribbon{font-size:14.5px;font-weight:800;color:#fff;border-radius:999px;padding:7px 16px;background:linear-gradient(135deg,var(--teal1),var(--teal2));white-space:nowrap}
+.ribbon.r-first{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
+.ribbon.r-review{background:linear-gradient(135deg,var(--coral1),var(--coral2))}
+.ribbon.r-again{background:linear-gradient(135deg,var(--orange1),var(--orange2))}
+.from{font-size:14px;color:var(--sub);font-weight:700}
+.zh{font-size:clamp(30px,4.6vw,54px);font-weight:800;line-height:1.35;word-break:break-word}
+.answer{visibility:hidden;display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:6px}
 .revealed .answer{visibility:visible;animation:pop .2s ease-out}
-@keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.sep{width:48px;height:4px;border-radius:9px;background:var(--line);margin:2px 0 8px}
-.ja{font-size:clamp(32px,10vw,46px);font-weight:800;line-height:1.25;color:#2c2320;word-break:break-word}
-.kana{font-size:20px;color:var(--sub);font-weight:600}
-.dots{margin-top:12px}
-.dotrow{display:flex;gap:8px;justify-content:center}
-.dot{width:14px;height:14px;border-radius:50%;background:#f1e5da}
+@keyframes pop{from{opacity:.3;transform:translateY(6px)}to{opacity:1;transform:none}}
+.sep{width:56px;height:4px;border-radius:9px;background:var(--line);margin:4px 0 10px}
+.ja{font-size:clamp(40px,7vw,84px);font-weight:800;line-height:1.2;color:#2c2320;word-break:break-word;cursor:pointer}
+.ja:hover{color:#5a3f33}
+.kana{font-size:clamp(20px,2.6vw,30px);color:var(--sub);font-weight:600}
+.dots{margin-top:14px}
+.dotrow{display:flex;gap:9px;justify-content:center}
+.dot{width:15px;height:15px;border-radius:50%;background:#f1e5da}
 .dot.on{background:var(--c)}
 .dot.cur{background:#fff;box-shadow:0 0 0 3px var(--c)}
-.dotlabel{font-size:13px;color:var(--sub);margin-top:8px}
-.actions{margin-top:16px}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.two .btn{padding:18px 10px}
-.undo{display:block;margin:16px auto 0;border:0;background:none;color:var(--sub);font-size:14.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:8px}
+.dotlabel{font-size:14px;color:var(--sub);margin-top:9px}
+.actions{margin-top:18px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.two .btn,#reveal{padding:21px 12px;font-size:21px}
+.undo{display:block;margin:18px auto 0;border:0;background:none;color:var(--sub);font-size:15px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:8px}
 
 /* ---------- 一轮结束 ---------- */
-.done-card{text-align:center;padding:28px 20px 24px}
-.done-title{font-size:26px;font-weight:800}
-.sum-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:20px 0 6px}
-.sum-cell{border-radius:18px;padding:14px 4px 12px;color:#fff}
-.sum-cell b{display:block;font-size:28px;line-height:1.1}
-.sum-cell span{font-size:13px}
-.k1{background:linear-gradient(135deg,var(--teal1),var(--teal2))}
+.done-card{text-align:center;padding:34px 30px 30px;max-width:760px;margin:20px auto 0}
+.done-title{font-size:30px;font-weight:800}
+.sum-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:24px 0 6px}
+.sum-cell{border-radius:20px;padding:18px 6px 14px;color:#fff}
+.sum-cell b{display:block;font-size:34px;line-height:1.1}
+.sum-cell span{font-size:14.5px}
+.k1{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .k2{background:linear-gradient(135deg,var(--amber1),var(--amber2))}
 .k3{background:linear-gradient(135deg,var(--green1),var(--green2))}
 .k4{background:linear-gradient(135deg,var(--orange1),var(--orange2))}
-.k5{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
-.chips-title{color:var(--sub);font-size:14px;font-weight:700;margin:18px 0 10px}
-.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
-.chip{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:8px 12px;text-align:left}
-.chip .cj{font-weight:800;font-size:17px}
-.chip .ck{color:var(--sub);font-size:13px;margin-left:6px}
-.chip .cz{display:block;color:var(--sub);font-size:13px;margin-top:2px}
-.sum-note{color:var(--sub);font-size:15px;margin-top:16px;line-height:1.6}
-#summary .btn{margin-top:12px}
+.k5{background:linear-gradient(135deg,var(--teal1),var(--teal2))}
+.chips-title{color:var(--sub);font-size:15px;font-weight:700;margin:22px 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.chip{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:9px 14px;text-align:left}
+.chip .cj{font-weight:800;font-size:19px}
+.chip .ck{color:var(--sub);font-size:14px;margin-left:6px}
+.chip .cz{display:block;color:var(--sub);font-size:14px;margin-top:2px}
+.sum-note{color:var(--sub);font-size:16px;margin-top:18px;line-height:1.6}
+.sum-btns{max-width:760px;margin:16px auto 0;display:grid;gap:12px}
 
-.toast{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;pointer-events:none;
-  background:#3a2d27;color:#fff;border-radius:999px;padding:11px 18px;font-size:15px;font-weight:700;transition:all .25s ease;max-width:88vw;text-align:center;z-index:9}
+.toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
+  background:#3a2d27;color:#fff;border-radius:999px;padding:12px 20px;font-size:16px;font-weight:700;transition:all .25s ease;max-width:88vw;text-align:center;z-index:9}
 .toast.show{opacity:.96;transform:translate(-50%,0)}
 .toast.good{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .toast.bad{background:linear-gradient(135deg,var(--orange1),var(--orange2))}
+
+@media (max-width:760px){
+  .wrap{padding:16px}
+  .home-grid{grid-template-columns:1fr}
+  .home-grid .card{min-height:0}
+  .stats{grid-template-columns:repeat(3,1fr)}
+  .big{font-size:76px}
+  .lesson-name{font-size:36px}
+}
 </style>
 </head>
 <body>
@@ -142,29 +164,34 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(
 <section id="home">
   <div class="top"><h1>背单词</h1><span class="date" id="today"></span></div>
 
-  <div class="card hero">
-    <div class="label">今天要复习</div>
-    <div class="big" id="dueN">·</div>
-    <button class="btn coral" id="startReview" hidden>开始复习</button>
-    <div class="done-note" id="dueDone" hidden>今天的复习做完了</div>
-  </div>
-
-  <div class="card">
-    <div class="lesson-row">
-      <div><div class="label">下一课</div><div class="lesson-name" id="nextName"></div></div>
-      <div class="count" id="nextN" hidden></div>
+  <div class="home-grid">
+    <div class="card">
+      <div>
+        <div class="label">今天要复习</div>
+        <div class="big" id="dueN">·</div>
+      </div>
+      <button class="btn coral" id="startReview" hidden>开始复习 <kbd>回车</kbd></button>
+      <div class="done-note" id="dueDone" hidden>今天的复习做完了</div>
     </div>
-    <div class="hint" id="lessonHint" hidden>先把上面的复习做完，再学新的</div>
-    <button class="btn teal" id="startLesson" hidden>学这一课</button>
+    <div class="card">
+      <div>
+        <div class="label">下一课</div>
+        <div class="lesson-name" id="nextName"></div>
+        <span class="count" id="nextN" hidden></span>
+        <div class="hint" id="lessonHint" hidden>先把左边的复习做完，再学新的</div>
+      </div>
+      <button class="btn teal" id="startLesson" hidden>学这一课 <kbd id="lessonKey">回车</kbd></button>
+    </div>
   </div>
 
   <div class="stats">
     <div class="pill p-learn"><b id="sLearn">0</b><span>在学</span></div>
     <div class="pill p-done"><b id="sDone">0</b><span>毕业</span></div>
-    <div class="pill p-known"><b id="sKnown">0</b><span>本来就会</span></div>
+    <div class="pill p-known"><b id="sKnown">0</b><span>完全会</span></div>
     <div class="pill p-fresh"><b id="sFresh">0</b><span>还没学</span></div>
+    <div class="pill p-recall"><b id="sRecall">—</b><span id="sRecallLabel">最近7天想起来</span></div>
   </div>
-  <div class="tomorrow" id="tomorrow"></div>
+  <div class="caption" id="caption"></div>
 
   <div class="card rule">
     <div class="label">哪天复习怎么排的</div>
@@ -181,33 +208,35 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(
 </section>
 
 <section id="session" hidden>
+ <div class="sess">
   <div class="bar">
     <button class="icon" id="quit" title="回首页（Esc）">×</button>
-    <div class="phase" id="phase"></div>
+    <div class="title" id="title"></div>
     <div class="prog" id="prog"></div>
   </div>
   <div class="track"><div class="fill" id="fill"></div></div>
   <div class="tip" id="tip"></div>
 
   <div class="card flash" id="flash">
-    <div class="meta"><span class="tag" id="tag"></span><span class="from" id="from"></span></div>
+    <div class="meta"><span class="tag" id="tag"></span><span class="ribbon" id="ribbon"></span><span class="from" id="from"></span></div>
     <div class="zh" id="zh" lang="zh-CN"></div>
     <div class="answer">
       <div class="sep"></div>
-      <div class="ja" id="ja" lang="ja"></div>
+      <div class="ja" id="ja" lang="ja" title="点一下再念一遍"></div>
       <div class="kana" id="kana" lang="ja"></div>
       <div class="dots" id="dots"></div>
     </div>
   </div>
 
   <div class="actions">
-    <button class="btn coral" id="reveal">看答案 <kbd>空格</kbd></button>
+    <button class="btn coral" id="reveal">看答案 <kbd>空格</kbd><kbd>回车</kbd></button>
     <div class="two" id="two" hidden>
-      <button class="btn neg" id="neg"><span id="negText">没想起来</span><kbd>←</kbd></button>
-      <button class="btn pos" id="pos"><span id="posText">想起来了</span><kbd>→</kbd></button>
+      <button class="btn neg" id="neg"><kbd>空格</kbd><span id="negText">没想起来</span></button>
+      <button class="btn pos" id="pos"><span id="posText">想起来了</span><kbd>回车</kbd></button>
     </div>
   </div>
-  <button class="undo" id="undo" hidden>撤销上一下</button>
+  <button class="undo" id="undo" hidden>撤销上一下（Z）</button>
+ </div>
 </section>
 
 <section id="summary" hidden>
@@ -220,9 +249,11 @@ kbd{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(
     </div>
     <div class="sum-note" id="sumNote"></div>
   </div>
-  <button class="btn teal" id="sumNext" hidden></button>
-  <button class="btn ghost" id="sumHome">回首页</button>
-  <button class="undo" id="sumUndo" hidden>撤销上一下</button>
+  <div class="sum-btns">
+    <button class="btn teal" id="sumNext" hidden></button>
+    <button class="btn ghost" id="sumHome">回首页 <kbd>Esc</kbd></button>
+  </div>
+  <button class="undo" id="sumUndo" hidden>撤销上一下（Z）</button>
 </section>
 
 </div>
@@ -234,13 +265,16 @@ const LEVELS = ['明天','隔2天','隔4天','隔8天','隔16天'];
 const LV_COLORS = ['#ff6f7d','#ffa63d','#16b8c4','#2bbf75','#4f8df5'];
 const CAT_CLASS = {'汉字词':'c-kanji','和语':'c-wago','片假名':'c-kata'};
 const TIPS = {
-  look:'先过一遍：看中文想日语。张嘴就来的点「本来就会」，以后不再出现；想不出来的点「要学」，看两眼、念出来。',
-  round1:'第 1 轮（共 2 轮）：看中文说日语，再看答案。想不起来没关系，明天还考。',
-  round2:'第 2 轮：顺序打乱了，再来一遍。',
-  review:'想起来了往后挪一格，没想起来回到「明天」。',
-  relearn:'刚才没想起来的，再看一次。这次不挪格子。'
+  look:'第一遍：张嘴就来、一点不犹豫的，才算完全会（以后不再出现）；其余都点要学，听一遍、跟着念一遍。',
+  round1:'看中文说日语，再翻开对。几秒内说对＝想起来了；拿不准就算没想起来，明天还考。',
+  round2:'顺序打乱了，再来一遍。',
+  review:'几秒内说对＝想起来了，往后挪一格；拿不准就算没想起来，回到明天（多看一眼不吃亏）。',
+  relearn:'刚才没想起来的，再看一次，这次不挪格子。'
 };
+const RIBBON = {look:['第一遍 · 挑出完全会的','r-first'], round1:['第 1 轮 · 共 2 轮',''], round2:['第 2 轮 · 共 2 轮',''],
+  review:['复习','r-review'], relearn:['再看一次','r-again']};
 const WEEK = ['日','一','二','三','四','五','六'];
+const GUARD_MS = 300;  // 翻开后这么久之内按的不算：连按两下得先看一眼答案
 
 let H = null;   // 首页数据
 let S = null;   // 正在背的这一轮
@@ -248,7 +282,7 @@ let S = null;   // 正在背的这一轮
 async function api(path, body){
   const opt = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {cache:'no-store'};
   let r;
-  try { r = await fetch(path, opt); } catch(e){ throw new Error('连不上电脑'); }
+  try { r = await fetch(path, opt); } catch(e){ throw new Error('连不上背单词的服务'); }
   let j = null; try { j = await r.json(); } catch(e){}
   if (!r.ok) throw new Error((j && j.error) || ('出错了（' + r.status + '）'));
   return j;
@@ -256,7 +290,7 @@ async function api(path, body){
 
 function toast(msg, kind){
   const t = $('#toast'); t.textContent = msg; t.className = 'toast show ' + (kind || '');
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = 'toast'; }, 1900);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = 'toast'; }, 2000);
 }
 
 function show(id){
@@ -284,6 +318,42 @@ function spacedOrder(words, prevIds){
   return best;
 }
 
+// ---------- 念日语：翻开就念；当前这张和下一张提前取好 ----------
+
+const AUD = new Map();          // 读音 → Promise<本地播放地址>
+const player = new Audio();
+let audioWarned = false;
+
+function loadAudio(say){
+  if (!say) return Promise.reject(new Error('这个词没有读音'));
+  let p = AUD.get(say);
+  if (!p){
+    p = fetch('/api/audio?t=' + encodeURIComponent(say)).then(async r => {
+      if (!r.ok){ let m = ''; try { m = (await r.json()).error; } catch(e){} throw new Error(m || ('取不到（' + r.status + '）')); }
+      return URL.createObjectURL(await r.blob());
+    });
+    p.catch(() => AUD.delete(say));
+    AUD.set(say, p);
+  }
+  return p;
+}
+
+async function speak(c){
+  if (!c || !c.w.say) return;
+  try {
+    const url = await loadAudio(c.w.say);
+    if (!S || S.queue[S.idx] !== c || !S.revealed) return;   // 等读音的时候已经翻到下一张了
+    player.pause(); player.src = url; player.currentTime = 0;
+    await player.play();
+  } catch(e){
+    if (!audioWarned){ audioWarned = true; toast('读音放不了：' + e.message, 'bad'); }
+  }
+}
+
+function prefetch(){
+  for (const c of [S.queue[S.idx], S.queue[S.idx + 1]]) if (c && c.w.say) loadAudio(c.w.say).catch(() => {});
+}
+
 // ---------- 首页 ----------
 
 async function loadHome(){
@@ -293,12 +363,11 @@ async function loadHome(){
   $('#dueN').textContent = H.due;
   $('#dueN').classList.toggle('zero', H.due === 0);
   $('#startReview').hidden = H.due === 0;
-  $('#startReview').textContent = '开始复习';
   $('#dueDone').hidden = H.due !== 0;
   if (H.next){
     $('#nextName').textContent = '第 ' + H.next.part + ' 课';
     $('#nextN').hidden = false;
-    $('#nextN').textContent = H.next.left === H.next.size ? H.next.size + ' 个词' : '还剩 ' + H.next.left + ' 个';
+    $('#nextN').textContent = H.next.left === H.next.size ? H.next.size + ' 个词' : '还剩 ' + H.next.left + ' 个没过';
     $('#startLesson').hidden = false;
   } else {
     $('#nextName').textContent = '全部过完了';
@@ -308,18 +377,28 @@ async function loadHome(){
   const busy = H.due > 0 && !!H.next;
   $('#lessonHint').hidden = !busy;
   $('#startLesson').classList.toggle('soft', busy);
+  $('#lessonKey').hidden = busy;           // 有复习时回车先开复习
   $('#sLearn').textContent = H.learning;
   $('#sDone').textContent = H.done;
   $('#sKnown').textContent = H.known;
   $('#sFresh').textContent = H.fresh;
-  $('#tomorrow').textContent = H.tomorrow ? '明天到期 ' + H.tomorrow + ' 个' : '';
+  const tot = H.recent.ok + H.recent.bad;
+  $('#sRecall').textContent = tot ? Math.round(H.recent.ok / tot * 100) + '%' : '—';
+  $('#sRecallLabel').textContent = tot ? '最近7天想起来' : '最近7天还没复习';
+  $('#caption').textContent = (H.tomorrow ? '明天到期 ' + H.tomorrow + ' 个。' : '') +
+    (tot ? '「最近7天想起来」' + H.recent.ok + '/' + tot + '：七成以上＝第一天学得够了；不到一半＝第一天过得太快，少学一课或者多看两眼。' : '');
+}
+
+function homePrimary(){
+  if (!H) return;
+  if (H.due > 0) startReview(); else if (H.next) startLesson();
 }
 
 // ---------- 开一轮 ----------
 
 function newSession(mode){
   return {mode, phase: mode === 'review' ? 'review' : 'look', part: 0, queue: [], idx: 0,
-    revealed: false, busy: false, learn: [], lookIds: [], lastIds: [], res: {},
+    revealed: false, revealedAt: 0, busy: false, wantReveal: false, learn: [], lookIds: [], lastIds: [], res: {},
     st: {known: 0, ok: 0, bad: 0, grad: 0, badWords: []}, undo: null};
 }
 
@@ -354,15 +433,14 @@ function dotsHTML(lv){
 function render(){
   const c = S.queue[S.idx]; if (!c) return;
   const w = c.w;
-  const phaseName = {look: '过一遍', round1: '第 1 轮', round2: '第 2 轮'};
-  $('#phase').textContent = S.mode === 'review'
-    ? (c.kind === 'relearn' ? '复习 · 再看一次' : '复习')
-    : '第 ' + S.part + ' 课 · ' + phaseName[S.phase];
+  const step = c.kind === 'relearn' ? 'relearn' : S.phase;
+  $('#title').textContent = S.mode === 'review' ? '今天的复习' : '第 ' + S.part + ' 课';
   $('#prog').textContent = (S.idx + 1) + ' / ' + S.queue.length;
   $('#fill').style.width = (S.idx / S.queue.length * 100) + '%';
-  $('#tip').textContent = TIPS[c.kind === 'relearn' ? 'relearn' : S.phase];
+  $('#tip').textContent = TIPS[step];
+  const rb = $('#ribbon'); rb.textContent = RIBBON[step][0]; rb.className = 'ribbon ' + RIBBON[step][1];
   const tag = $('#tag');
-  tag.textContent = w.cat || ''; tag.className = 'tag ' + (CAT_CLASS[w.cat] || 'c-kanji'); tag.hidden = !w.cat;
+  tag.textContent = w.cat || ''; tag.className = 'tag ' + (CAT_CLASS[w.cat] || 'c-kanji'); tag.style.visibility = w.cat ? 'visible' : 'hidden';
   $('#from').textContent = S.mode === 'review' ? '第 ' + w.part + ' 课' : '';
   $('#zh').textContent = w.zh;
   $('#ja').textContent = w.ja;
@@ -371,21 +449,27 @@ function render(){
   const dots = $('#dots');
   if (c.kind === 'review'){ dots.hidden = false; dots.innerHTML = dotsHTML(w.level || 0); } else { dots.hidden = true; dots.innerHTML = ''; }
   const f = $('#flash');
+  const look = c.kind === 'look';
+  f.classList.toggle('first', look);
   f.classList.toggle('revealed', S.revealed);
   if (!S.revealed){ f.classList.remove('enter'); void f.offsetWidth; f.classList.add('enter'); }
   $('#reveal').hidden = S.revealed;
   $('#two').hidden = !S.revealed;
-  const look = c.kind === 'look';
+  $('#neg').className = 'btn ' + (look ? 'learn' : 'neg');
+  $('#pos').className = 'btn ' + (look ? 'know' : 'pos');
   $('#negText').textContent = look ? '要学' : '没想起来';
-  $('#posText').textContent = look ? '本来就会' : '想起来了';
+  $('#posText').textContent = look ? '完全会' : '想起来了';
   $('#undo').hidden = !S.undo;
+  if (!S.revealed) prefetch();
 }
 
 function reveal(){
   if (!S) return;
-  if (S.busy){ S.wantReveal = true; return; }  // 上一下还在存，存完自动翻开下一张，别把这下空格吞了
+  if (S.busy){ S.wantReveal = true; return; }  // 上一下还在存，存完自动翻开下一张，别把这一下吞了
   if (S.revealed) return;
-  S.revealed = true; render();
+  S.revealed = true; S.revealedAt = performance.now();
+  render();
+  speak(S.queue[S.idx]);
 }
 
 function setBusy(b){ for (const id of ['#neg', '#pos', '#reveal']) $(id).disabled = b; }
@@ -405,6 +489,7 @@ function relearnLater(c){
 
 async function answer(pos){
   if (!S || S.busy || !S.revealed) return;
+  if (performance.now() - S.revealedAt < GUARD_MS) return;
   const c = S.queue[S.idx], w = c.w;
   const snap = snapshot();
   let server = false;
@@ -432,7 +517,7 @@ async function answer(pos){
     }
   } catch(e){
     S.busy = false; S.wantReveal = false; setBusy(false);
-    toast('没存上：' + e.message + '，再点一次', 'bad');
+    toast('没存上：' + e.message + '，再按一次', 'bad');
     return;
   }
   S.undo = {snap, id: w.id, server};
@@ -455,7 +540,7 @@ function phaseEnd(){
     S.queue = order.map(w => ({w, kind: 'round'}));
     S.idx = 0;
     render();
-    toast(S.phase === 'round1' ? '过完一遍，开始考第 1 轮' : '第 2 轮');
+    toast(S.phase === 'round1' ? '第一遍过完了，开始考第 1 轮' : '第 2 轮');
     return;
   }
   summary();
@@ -468,12 +553,12 @@ async function undo(){
     try { await api('/api/undo', {id: u.id}); } catch(e){ toast('撤不了：' + e.message, 'bad'); return; }
   }
   Object.assign(S, u.snap);
-  S.undo = null; S.revealed = true;
+  S.undo = null; S.revealed = true; S.revealedAt = performance.now();
   show('session'); render();
   toast('撤销了');
 }
 
-function quit(){ S = null; show('home'); loadHome(); }
+function quit(){ player.pause(); S = null; show('home'); loadHome(); }
 
 // ---------- 一轮背完 ----------
 
@@ -486,6 +571,7 @@ function chip(w){
 }
 
 async function summary(){
+  player.pause();
   show('summary');
   let chips = [], chipsTitle = '';
   if (S.mode === 'lesson'){
@@ -493,13 +579,14 @@ async function summary(){
     const both = S.learn.filter(w => res(w).length === 2 && res(w).every(x => x)).length;
     const none = S.learn.filter(w => res(w).length > 0 && res(w).every(x => !x));
     $('#sumTitle').textContent = '第 ' + S.part + ' 课过完了';
-    $('#sumGrid').innerHTML = cell(S.st.known, '本来就会', 'k1') + cell(S.learn.length, '新学', 'k2') + cell(both, '两轮都想起来', 'k3');
-    chips = none; chipsTitle = '两轮都没想起来的（明天还会来）';
+    $('#sumGrid').innerHTML = cell(S.st.known, '完全会', 'k1') + cell(S.learn.length, '新学', 'k2') + cell(both, '两轮都想起来', 'k3');
+    chips = none; chipsTitle = '两轮都没想起来的（明天还会来，不用现在磨）';
     $('#sumNote').textContent = S.learn.length ? '新学的 ' + S.learn.length + ' 个都从「明天」开始，明天考。' : '这课全会，没有要学的。';
   } else {
     const seen = new Set();
     chips = S.st.badWords.filter(w => !seen.has(w.id) && seen.add(w.id));
-    $('#sumTitle').textContent = '复习完了';
+    const tot = S.st.ok + S.st.bad;
+    $('#sumTitle').textContent = '复习完了' + (tot ? '：想起来 ' + Math.round(S.st.ok / tot * 100) + '%' : '');
     $('#sumGrid').innerHTML = cell(S.st.ok, '想起来了', 'k3') + cell(S.st.bad, '没想起来', 'k4') + cell(S.st.grad, '毕业', 'k5');
     chipsTitle = '没想起来的（回到「明天」）';
     $('#sumNote').textContent = '';
@@ -511,8 +598,8 @@ async function summary(){
   $('#sumNext').hidden = true;
   try { H = await api('/api/home'); } catch(e){ return; }
   const nb = $('#sumNext');
-  if (H.due > 0){ nb.textContent = '去复习（' + H.due + ' 个）'; nb.onclick = startReview; nb.hidden = false; }
-  else if (H.next){ nb.textContent = (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课'; nb.onclick = startLesson; nb.hidden = false; }
+  if (H.due > 0){ nb.innerHTML = '去复习（' + H.due + ' 个） <kbd>回车</kbd>'; nb.onclick = startReview; nb.hidden = false; }
+  else if (H.next){ nb.innerHTML = (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课 <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
 }
 
 // ---------- 按钮和键盘 ----------
@@ -526,30 +613,41 @@ $('#undo').onclick = undo;
 $('#sumUndo').onclick = undo;
 $('#quit').onclick = quit;
 $('#sumHome').onclick = quit;
+$('#ja').onclick = () => { if (S && S.revealed) speak(S.queue[S.idx]); };
+// 鼠标点完按钮别让它留着焦点，不然接着按空格/回车会把那个按钮再点一次
+document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
 document.addEventListener('keydown', e => {
-  if (e.repeat) return;
-  const k = e.key;
+  if (e.repeat || e.altKey) return;
+  const k = e.code;
   if (e.ctrlKey || e.metaKey){
-    if (k.toLowerCase() === 'z' && S && S.undo){ e.preventDefault(); undo(); }
+    if (k === 'KeyZ' && S && S.undo){ e.preventDefault(); undo(); }
     return;
   }
-  if (e.altKey) return;
+  const isSpace = k === 'Space', isEnter = k === 'Enter' || k === 'NumpadEnter';
+  if (!$('#home').hidden){
+    if (isEnter){ e.preventDefault(); homePrimary(); }
+    return;
+  }
   if (!$('#summary').hidden){
-    if (k === 'z' || k === 'Z' || k === 'Backspace'){ e.preventDefault(); undo(); }
-    else if (k === 'Enter' && !$('#sumNext').hidden){ e.preventDefault(); $('#sumNext').click(); }
+    if (isEnter && !$('#sumNext').hidden){ e.preventDefault(); $('#sumNext').click(); }
+    else if (k === 'KeyZ'){ e.preventDefault(); undo(); }
     else if (k === 'Escape'){ quit(); }
+    if (isSpace) e.preventDefault();
     return;
   }
   if ($('#session').hidden || !S) return;
-  if (k === ' ' || k === 'Enter'){ e.preventDefault(); reveal(); return; }
-  if (k === 'ArrowRight' || k === 'j' || k === 'J'){ e.preventDefault(); answer(true); return; }
-  if (k === 'ArrowLeft' || k === 'f' || k === 'F'){ e.preventDefault(); answer(false); return; }
-  if (k === 'z' || k === 'Z' || k === 'Backspace'){ e.preventDefault(); undo(); return; }
+  if (isSpace || isEnter){
+    e.preventDefault();
+    if (S.busy || !S.revealed){ reveal(); return; }   // 没翻开：空格、回车都是翻开
+    answer(isEnter);                                   // 翻开了：空格＝左边，回车＝右边
+    return;
+  }
+  if (k === 'KeyZ'){ e.preventDefault(); undo(); return; }
   if (k === 'Escape'){ quit(); }
 });
 
-// 别的设备上背过，回到这页时刷新一下首页的数
+// 在别的窗口背过，回到这页时刷新一下首页的数
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#home').hidden) loadHome(); });
 
 loadHome();

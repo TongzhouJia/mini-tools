@@ -2,12 +2,19 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha1"
 	_ "embed"
+	"encoding/base64"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -22,39 +29,57 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
-const help = `beici —— 背单词（默认 :8097，局域网能连，手机也能开）
+const help = `beici —— 背单词（默认 :8097）
 
 干什么：
-  把「日语/词句/按份拆分」里的词一课一课拿来背，哪天复习哪个词它自己排，你只管点「想起来了／没想起来」。
-  · 学新课：先过一遍——看中文想日语，张嘴就来的点「本来就会」，以后不再出现；想不出来的点「要学」。
+  把「日语/词句/按份拆分」里的词一课一课拿来背，哪天复习哪个词它自己排，你只管说「想起来了／没想起来」。
+  只考一个方向：看中文，说日语。翻开答案时自动念一遍日语（本机语音合成，提前合好存着）。
+  · 学新课：先过第一遍——挑出完全会的（以后不再出现），其余点「要学」。
     要学的当场再考两轮（每轮整课打乱，同一个词跟它上一回至少隔半轮），然后一律明天考。
   · 复习：每个在学的词在五格里的一格：明天 → 隔 2 天 → 隔 4 天 → 隔 8 天 → 隔 16 天。
     想起来了往后挪一格，第五格再想起来就毕业、不再出现；没想起来就回到「明天」，
     这一轮里隔几张再看一次（最多两次；后面剩不到 5 张就不再看，免得几个词原地绕圈）。
+  · 首页「最近 7 天复习想起来几成」：七成以上＝第一天学得够；不到一半＝第一天过得太快。
   · 一天从凌晨 4 点算起（4 点前学的算前一天）。
+
+键盘（一只手就够，另一只手握鼠标）：
+  没翻开时：空格或回车 翻开答案。
+  翻开以后：空格＝左边那个（没想起来；第一遍是「要学」），回车＝右边那个（想起来了；第一遍是「完全会」）。
+  翻开后 0.3 秒内按的不算，免得连按两下没看答案就过去了。
+  Z 撤销上一下；Esc 回首页；首页和一轮结束的页面按回车＝点那个大按钮。点日语能再念一遍。
 
 词从哪来：
   -dir 目录（默认 ~/Documents/我太想进步了🥺/日语/词句/按份拆分）里的 NNN.csv，表头要有 序号、份、日文、假名、中文
   （类别 有就显示）。用「序号」认词，「份」就是第几课。只读不写，以后不用再去表里删会的。
   中文只有斜杠的（～中に 这种词缀）看中文没法考，跳过。
 
+念日语：
+  念的是「假名」那栏（没有才念日文，免得汉字念错），几种说法用「/」隔开的念成「すこし、ちょっと」。
+  交给谷歌语音合成（声音 -voice，默认 ja-JP-Chirp3-HD-Achernar；密钥读 -env 文件里的 GOOGLE_TTS_API_KEY，
+  默认 ~/go-projects/mini-tools/.env），mp3 存在 -data 下的 audio/，一个读音只合一次、以后都放存着的。
+  起服务后后台按课的顺序把所有词合好（-warm=false 关掉），三千来个词一共一万多字，谷歌每月头 100 万字免费。
+  要走梯子：服务单元里设了 HTTPS_PROXY。合不了就不念，不耽误背。
+
 存在哪：
   -data 目录（默认 ~/.local/share/beici）：
-    state.json       每个词的状态（本来就会／在学的哪一格、哪天考／毕业）。坏了服务就不起，免得把进度覆盖掉。
+    state.json       每个词的状态（完全会／在学的哪一格、哪天考／毕业）和每天复习想起来几个。坏了服务就不起，免得把进度覆盖掉。
     记录/日期.csv    每点一下记一行：时间、序号、课、日文、中文、哪一步、结果、之前、之后、下回哪天。
+    audio/           念日语的 mp3，一个读音一个。
 
 用法：
   beici                 起服务（平时归 systemd 用户单元 beici.service 管，开机自起）
-  浏览器开 http://localhost:8097/ ，手机开 http://<电脑的局域网 IP>:8097/
-  键盘：空格／回车 看答案；→ 或 J ＝想起来了／本来就会；← 或 F ＝没想起来／要学；Z 撤销上一下。
+  浏览器开 http://localhost:8097/
   -today 2026-12-20     假装今天是这天（测试用）
 `
 
 var (
 	port    = flag.Int("port", 8097, "端口")
 	wordDir = flag.String("dir", "~/Documents/我太想进步了🥺/日语/词句/按份拆分", "词表目录（NNN.csv）")
-	dataDir = flag.String("data", "~/.local/share/beici", "进度和记录存这儿")
+	dataDir = flag.String("data", "~/.local/share/beici", "进度、记录、读音存这儿")
 	fakeDay = flag.String("today", "", "假装今天是这天，YYYY-MM-DD（测试用）")
+	voice   = flag.String("voice", "ja-JP-Chirp3-HD-Achernar", "念日语用的谷歌声音")
+	envFile = flag.String("env", "~/go-projects/mini-tools/.env", "谷歌语音合成的密钥文件（GOOGLE_TTS_API_KEY=…）")
+	warm    = flag.Bool("warm", true, "起服务后在后台把所有词的读音合好")
 )
 
 // ---------- 排日子 ----------
@@ -65,7 +90,7 @@ var gaps = []int{1, 2, 4, 8, 16}
 var levelNames = []string{"明天", "隔2天", "隔4天", "隔8天", "隔16天"}
 
 const (
-	stKnown    = "known"    // 本来就会，不再出现
+	stKnown    = "known"    // 完全会，不再出现
 	stLearning = "learning" // 在学，按格子排日子
 	stDone     = "done"     // 毕业，不再出现
 )
@@ -78,6 +103,12 @@ type wordState struct {
 	Last    string `json:"last,omitempty"`    // 上回复习是哪天
 	Reviews int    `json:"reviews,omitempty"` // 复习考了几回（不算学新课那天的两轮）
 	Lapses  int    `json:"lapses,omitempty"`  // 复习时没想起来几回
+}
+
+// 每天复习（不算学新课那天的两轮、不算「再看一次」）想起来几个、没想起来几个。
+type dayStat struct {
+	OK  int `json:"ok"`
+	Bad int `json:"bad"`
 }
 
 func addDays(day string, n int) string {
@@ -128,7 +159,7 @@ func cellName(ws *wordState) string {
 	}
 	switch ws.Status {
 	case stKnown:
-		return "本来就会"
+		return "完全会"
 	case stDone:
 		return "毕业"
 	}
@@ -147,10 +178,21 @@ type word struct {
 	Kana string `json:"kana,omitempty"`
 	Zh   string `json:"zh"`
 	Cat  string `json:"cat,omitempty"`
+	Say  string `json:"say,omitempty"` // 念哪几个字
 	row  int
 }
 
 func usableZh(s string) bool { return strings.Trim(s, "/／ 　") != "" }
+
+// speechText：念假名（读音准，一途 念 いっと 不念 いちず）；「～」去掉，「/」隔开的几种说法中间停一下。
+func speechText(ja, kana string) string {
+	t := kana
+	if t == "" {
+		t = ja
+	}
+	t = strings.NewReplacer("～", "", "〜", "", "/", "、", "／", "、").Replace(t)
+	return strings.Trim(strings.TrimSpace(t), "、")
+}
 
 func loadWords(dir string) ([]word, int, error) {
 	ents, err := os.ReadDir(dir)
@@ -237,7 +279,8 @@ func loadFile(path string) ([]word, int, error) {
 		if kana == ja {
 			kana = ""
 		}
-		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), row: i})
+		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"),
+			Say: speechText(ja, kana), row: i})
 	}
 	return out, skipped, nil
 }
@@ -245,27 +288,33 @@ func loadFile(path string) ([]word, int, error) {
 // ---------- 服务 ----------
 
 type undoEntry struct {
-	ID   string
-	Prev *wordState // nil＝这个词原来没记录
+	ID     string
+	Prev   *wordState // nil＝这个词原来没记录
+	Review bool       // 是复习那一下：撤的时候把当天想起来几个也退回去
+	OK     bool
+	Day    string
 }
 
 type server struct {
 	dir, data string
 	mu        sync.Mutex
 	state     map[string]*wordState
-	last      *undoEntry // 只记最近一下改了状态的（过一遍、复习）；当天两轮和「再看一次」不改状态
+	days      map[string]*dayStat
+	last      *undoEntry // 只记最近一下改了状态的（第一遍、复习）；当天两轮和「再看一次」不改状态
+	ttsKey    string     // 谷歌语音合成的密钥；空的就不念
 }
 
 func (s *server) statePath() string { return filepath.Join(s.data, "state.json") }
 
 type stateFile struct {
 	Words map[string]*wordState `json:"words"`
+	Days  map[string]*dayStat   `json:"days,omitempty"`
 }
 
 func (s *server) load() error {
+	s.state, s.days = map[string]*wordState{}, map[string]*dayStat{}
 	b, err := os.ReadFile(s.statePath())
 	if errors.Is(err, os.ErrNotExist) {
-		s.state = map[string]*wordState{}
 		return nil
 	}
 	if err != nil {
@@ -275,15 +324,17 @@ func (s *server) load() error {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return fmt.Errorf("%s 读不懂（%v），先别动它，找我看看", s.statePath(), err)
 	}
-	if f.Words == nil {
-		f.Words = map[string]*wordState{}
+	if f.Words != nil {
+		s.state = f.Words
 	}
-	s.state = f.Words
+	if f.Days != nil {
+		s.days = f.Days
+	}
 	return nil
 }
 
 func (s *server) save() error {
-	b, err := json.MarshalIndent(stateFile{Words: s.state}, "", " ")
+	b, err := json.MarshalIndent(stateFile{Words: s.state, Days: s.days}, "", " ")
 	if err != nil {
 		return err
 	}
@@ -292,6 +343,13 @@ func (s *server) save() error {
 		return err
 	}
 	return os.Rename(tmp, s.statePath())
+}
+
+func (s *server) day(d string) *dayStat {
+	if s.days[d] == nil {
+		s.days[d] = &dayStat{}
+	}
+	return s.days[d]
 }
 
 func (s *server) words() ([]word, int) {
@@ -393,6 +451,7 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		Fresh    int         `json:"fresh"`
 		Skipped  int         `json:"skipped"`
 		Next     *nextLesson `json:"next"`
+		Recent   dayStat     `json:"recent"` // 最近 7 天（含今天）复习想起来几个、没想起来几个
 	}{Today: t, Total: len(words), Skipped: skipped}
 	left, size := map[int]int{}, map[int]int{}
 	for _, wd := range words {
@@ -419,6 +478,12 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		if left[wd.Part] > 0 {
 			out.Next = &nextLesson{Part: wd.Part, Left: left[wd.Part], Size: size[wd.Part]}
 			break
+		}
+	}
+	for i := 0; i < 7; i++ {
+		if d := s.days[addDays(t, -i)]; d != nil {
+			out.Recent.OK += d.OK
+			out.Recent.Bad += d.Bad
 		}
 	}
 	writeJSON(w, out)
@@ -477,7 +542,7 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// 过一遍：本来就会 / 要学
+// 第一遍：完全会 / 要学
 func (s *server) handleMark(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID     string `json:"id"`
@@ -498,7 +563,7 @@ func (s *server) handleMark(w http.ResponseWriter, r *http.Request) {
 	switch in.Action {
 	case "known":
 		ns = wordState{Status: stKnown, First: t}
-		result = "本来就会"
+		result = "完全会"
 	case "learn":
 		ns = startLearning(t)
 		result = "要学"
@@ -519,7 +584,7 @@ func (s *server) handleMark(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.last = &undoEntry{ID: in.ID, Prev: prev}
-	s.logLine(wd, "过一遍", result, prev, &ns)
+	s.logLine(wd, "第一遍", result, prev, &ns)
 	writeJSON(w, ns)
 }
 
@@ -567,19 +632,30 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := today()
-	if cur.Due > t { // 手机电脑两边开着、同一个词点了两回，第二回别再往后挪
+	if cur.Due > t { // 两个窗口开着、同一个词点了两回，第二回别再往后挪
 		fail(w, http.StatusConflict, "「"+wd.Ja+"」"+cur.Due+" 才到日子，刚才已经记过了")
 		return
 	}
 	prev := clone(cur)
 	ns := applyReview(*cur, in.OK, t)
 	s.state[in.ID] = &ns
+	d := s.day(t)
+	if in.OK {
+		d.OK++
+	} else {
+		d.Bad++
+	}
 	if err := s.save(); err != nil {
 		s.state[in.ID] = prev
+		if in.OK {
+			d.OK--
+		} else {
+			d.Bad--
+		}
 		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
 		return
 	}
-	s.last = &undoEntry{ID: in.ID, Prev: prev}
+	s.last = &undoEntry{ID: in.ID, Prev: prev, Review: true, OK: in.OK, Day: t}
 	s.logLine(wd, stepName, result, prev, &ns)
 	writeJSON(w, ns)
 }
@@ -594,21 +670,38 @@ func (s *server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.last == nil || s.last.ID != in.ID {
+	u := s.last
+	if u == nil || u.ID != in.ID {
 		fail(w, http.StatusConflict, "没有能撤的")
 		return
 	}
 	cur := clone(s.state[in.ID])
-	if s.last.Prev == nil {
+	if u.Prev == nil {
 		delete(s.state, in.ID)
 	} else {
-		s.state[in.ID] = clone(s.last.Prev)
+		s.state[in.ID] = clone(u.Prev)
+	}
+	if u.Review {
+		d := s.day(u.Day)
+		if u.OK {
+			d.OK--
+		} else {
+			d.Bad--
+		}
 	}
 	if err := s.save(); err != nil {
 		if cur == nil {
 			delete(s.state, in.ID)
 		} else {
 			s.state[in.ID] = cur
+		}
+		if u.Review {
+			d := s.day(u.Day)
+			if u.OK {
+				d.OK++
+			} else {
+				d.Bad++
+			}
 		}
 		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
 		return
@@ -618,6 +711,201 @@ func (s *server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	}
 	s.last = nil
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---------- 念日语：谷歌语音合成，一个读音合一次、存成 mp3 ----------
+
+func (s *server) audioPath(text string) string {
+	h := sha1.Sum([]byte(*voice + "|" + text)) // 换了声音就是另一份
+	return filepath.Join(s.data, "audio", hex.EncodeToString(h[:10])+".mp3")
+}
+
+var errNoKey = errors.New("没有谷歌语音合成的密钥")
+
+// errBadKey：密钥不对、没开这个 API 这类，重试也没用。
+type errBadKey struct{ msg string }
+
+func (e errBadKey) Error() string { return e.msg }
+
+func (s *server) synth(ctx context.Context, text string) (string, error) {
+	p := s.audioPath(text)
+	if _, err := os.Stat(p); err == nil {
+		return p, nil
+	}
+	if s.ttsKey == "" {
+		return "", errNoKey
+	}
+	body, _ := json.Marshal(map[string]any{
+		"input":       map[string]string{"text": text},
+		"voice":       map[string]string{"languageCode": "ja-JP", "name": *voice},
+		"audioConfig": map[string]string{"audioEncoding": "MP3"},
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://texttospeech.googleapis.com/v1/text:synthesize?key="+s.ttsKey, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req) // 走 HTTPS_PROXY（梯子）
+	if err != nil {
+		return "", fmt.Errorf("连不上谷歌：%v", strings.ReplaceAll(err.Error(), s.ttsKey, "…"))
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		msg := fmt.Sprintf("谷歌语音合成 %d：%s", resp.StatusCode, strings.TrimSpace(string(b[:min(len(b), 300)])))
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+			return "", errBadKey{msg}
+		}
+		return "", errors.New(msg)
+	}
+	var out struct {
+		AudioContent string `json:"audioContent"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil || out.AudioContent == "" {
+		return "", fmt.Errorf("谷歌回的看不懂：%v", err)
+	}
+	mp3, err := base64.StdEncoding.DecodeString(out.AudioContent)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(filepath.Dir(p), ".tmp-*.mp3") // 后台和当场合可能撞上同一个词，各写各的临时文件
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(mp3)
+	f.Close()
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	os.Chmod(f.Name(), 0o644)
+	return p, os.Rename(f.Name(), p)
+}
+
+// readKey：从 .env 里找 GOOGLE_TTS_API_KEY=…（环境变量里有就用环境变量的）。
+func readKey(path string) string {
+	if k := strings.TrimSpace(os.Getenv("GOOGLE_TTS_API_KEY")); k != "" {
+		return k
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		line = strings.TrimPrefix(line, "export ")
+		if k, ok := strings.CutPrefix(line, "GOOGLE_TTS_API_KEY="); ok {
+			return strings.Trim(strings.TrimSpace(k), `"'`)
+		}
+	}
+	return ""
+}
+
+// GET /api/audio?t=读音 → mp3；没合好就当场合。
+func (s *server) handleAudio(w http.ResponseWriter, r *http.Request) {
+	t := strings.TrimSpace(r.URL.Query().Get("t"))
+	if t == "" || len([]rune(t)) > 80 {
+		fail(w, http.StatusBadRequest, "没有字")
+		return
+	}
+	p, err := s.synth(r.Context(), t)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // 同一个读音永远是同一段
+	http.ServeContent(w, r, "a.mp3", st.ModTime(), f)
+}
+
+// 后台按课的顺序把还没合的读音合好，同时 4 个。连不上就等 2 分钟再试；密钥不对直接停。
+func (s *server) warmAudio() {
+	if s.ttsKey == "" {
+		log.Printf("后台合成读音：%v（%s），不念", errNoKey, expand(*envFile))
+		return
+	}
+	words, _ := s.words()
+	seen := map[string]bool{}
+	var todo []string
+	chars := 0
+	for _, w := range words {
+		if w.Say == "" || seen[w.Say] {
+			continue
+		}
+		seen[w.Say] = true
+		if _, err := os.Stat(s.audioPath(w.Say)); err != nil {
+			todo = append(todo, w.Say)
+			chars += len([]rune(w.Say))
+		}
+	}
+	if len(todo) == 0 {
+		return
+	}
+	log.Printf("后台合成读音：还差 %d 个，共 %d 字", len(todo), chars)
+	start := time.Now()
+	jobs := make(chan string)
+	var mu sync.Mutex
+	done, failed, stop := 0, 0, false
+	var wg sync.WaitGroup
+	for n := 0; n < 4; n++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for t := range jobs {
+				for try := 1; ; try++ {
+					mu.Lock()
+					quit := stop
+					mu.Unlock()
+					if quit {
+						break
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+					_, err := s.synth(ctx, t)
+					cancel()
+					mu.Lock()
+					var bad errBadKey
+					switch {
+					case err == nil:
+						done++
+						if done%500 == 0 {
+							log.Printf("后台合成读音：合好 %d/%d，用了 %v", done, len(todo), time.Since(start).Round(time.Second))
+						}
+					case errors.As(err, &bad):
+						if !stop {
+							log.Printf("后台合成读音停了：%v", err)
+						}
+						stop = true
+					case try < 3:
+						mu.Unlock()
+						log.Printf("合成失败（第 %d 次，2 分钟后再试）：%v —— %s", try, err, t)
+						time.Sleep(2 * time.Minute)
+						continue
+					default:
+						failed++
+						log.Printf("合成失败，跳过：%v —— %s", err, t)
+					}
+					mu.Unlock()
+					break
+				}
+			}
+		}()
+	}
+	for _, t := range todo {
+		jobs <- t
+	}
+	close(jobs)
+	wg.Wait()
+	log.Printf("后台合成读音完了：合好 %d 个，失败 %d 个，用了 %v", done, failed, time.Since(start).Round(time.Second))
 }
 
 type statusRecorder struct {
@@ -666,8 +954,8 @@ func main() {
 		}
 	}
 
-	s := &server{dir: expand(*wordDir), data: expand(*dataDir)}
-	if err := os.MkdirAll(s.data, 0o755); err != nil {
+	s := &server{dir: expand(*wordDir), data: expand(*dataDir), ttsKey: readKey(expand(*envFile))}
+	if err := os.MkdirAll(filepath.Join(s.data, "audio"), 0o755); err != nil {
 		log.Fatalf("建不了数据目录：%v", err)
 	}
 	if err := s.load(); err != nil {
@@ -676,6 +964,9 @@ func main() {
 	words, skipped := s.words()
 	log.Printf("背单词 在 0.0.0.0:%d；词表 %s（%d 个词，跳过 %d 个没中文的）；进度 %s（%d 个有记录）",
 		*port, s.dir, len(words), skipped, s.statePath(), len(s.state))
+	if *warm {
+		go s.warmAudio()
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/home", s.handleHome)
@@ -684,6 +975,7 @@ func main() {
 	mux.HandleFunc("/api/mark", s.handleMark)
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/undo", s.handleUndo)
+	mux.HandleFunc("/api/audio", s.handleAudio)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
