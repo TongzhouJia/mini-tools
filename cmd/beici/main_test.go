@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,5 +72,53 @@ func TestLoadFile(t *testing.T) {
 	}
 	if ws[1].Ja != "メール" || ws[1].Kana != "" {
 		t.Fatalf("假名跟日文一样时应留空：%+v", ws[1])
+	}
+}
+
+// 对照表本身：每行都换成了ます形（関連 那行是修读音，不算）。
+func TestMasuTable(t *testing.T) {
+	if len(masuForms) < 400 {
+		t.Fatalf("对照表只有 %d 行", len(masuForms))
+	}
+	for id, m := range masuForms {
+		if id == "2994" {
+			continue
+		}
+		if !strings.HasSuffix(m.ja, "ます") || (m.kana != "" && !strings.HasSuffix(m.kana, "ます")) || m.orig == m.ja {
+			t.Errorf("%s：%s → %s（%s）不像ます形", id, m.orig, m.ja, m.kana)
+		}
+	}
+}
+
+// 读词表时辞书形换成ます形，念的也跟着换；原日文对不上的照原样。
+func TestLoadFileUsesMasu(t *testing.T) {
+	dir := t.TempDir()
+	csvText := "序号,份,日文,假名,中文\n" +
+		"39,2,募る,つのる,募集，征募，招募\n" +
+		"104,5,おごる,おごる,请客\n" +
+		"29,2,別れたい,わかれたい,不对照的\n" +
+		"27,2,待ちます,まちます,等待\n"
+	if err := os.WriteFile(filepath.Join(dir, "002.csv"), []byte(csvText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := loadWords(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]word{}
+	for _, w := range ws {
+		got[w.ID] = w
+	}
+	if w := got["39"]; w.Ja != "募ります" || w.Kana != "つのります" || w.Say != "つのります" {
+		t.Fatalf("募る 应显示成 募ります：%+v", w)
+	}
+	if w := got["104"]; w.Ja != "おごります" || w.Kana != "" || w.Say != "おごります" {
+		t.Fatalf("おごる 应显示成 おごります、假名留空：%+v", w)
+	}
+	if w := got["29"]; w.Ja != "別れたい" {
+		t.Fatalf("原日文对不上应照原样：%+v", w)
+	}
+	if w := got["27"]; w.Ja != "待ちます" {
+		t.Fatalf("本来就是ます形的不动：%+v", w)
 	}
 }

@@ -29,6 +29,29 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
+// masu.csv：表里写成辞书形的动词（募る、獲得する…）→ 卡片上显示、念的ます形。
+// 2026-12-14 用 Janome（IPADIC）定五段／一段后逐条人工核过；另补了 ずる 动词、Janome 切错的 いやす、
+// 读音多写了する的 関連。按序号认，原日文对不上（表里改过这个词）就照表里原样显示。
+//
+//go:embed masu.csv
+var masuCSV []byte
+
+type masuForm struct{ orig, ja, kana string }
+
+var masuForms = loadMasu(masuCSV)
+
+func loadMasu(b []byte) map[string]masuForm {
+	recs, err := csv.NewReader(bytes.NewReader(b)).ReadAll()
+	if err != nil {
+		log.Fatalf("内嵌的 masu.csv 读不懂：%v", err)
+	}
+	m := map[string]masuForm{}
+	for _, r := range recs[1:] { // 序号,原日文,日文,假名
+		m[r[0]] = masuForm{orig: r[1], ja: r[2], kana: r[3]}
+	}
+	return m
+}
+
 const help = `beici —— 背单词（默认 :8097）
 
 干什么：
@@ -54,6 +77,9 @@ const help = `beici —— 背单词（默认 :8097）
   -dir 目录（默认 ~/Documents/我太想进步了🥺/日语/词句/按份拆分）里的 NNN.csv，表头要有 序号、份、日文、假名、中文
   （类别 有就显示）。用「序号」认词，「份」就是第几课。只读不写，以后不用再去表里删会的。
   中文只有斜杠的（～中に 这种词缀）看中文没法考，跳过。
+  动词一律显示成ます形：表里写成辞书形的（募る、獲得する，四百四十来个）按嵌在程序里的对照表 masu.csv
+  换成ます形显示、念（募ります、獲得します），五段／一段对着词典核过。原表不动；表里改了那个词、
+  日文跟对照表对不上，就照表里原样显示。背的时候哪种形说出来都算想起来。
 
 念日语：
   念的是「假名」那栏（没有才念日文，免得汉字念错），几种说法用「/」隔开的念成「すこし、ちょっと」。
@@ -278,6 +304,9 @@ func loadFile(path string) ([]word, int, error) {
 			part = filePart
 		}
 		kana := get(rec, "假名")
+		if m, ok := masuForms[id]; ok && m.orig == ja {
+			ja, kana = m.ja, m.kana
+		}
 		if kana == ja {
 			kana = ""
 		}
