@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>词句加量</title>
+<style>
+:root {
+  --ink: #2b2a28; --mute: #8a857d; --line: #ece6dd; --card: #fffdfa;
+  --orange: #ff7a59; --purple: #a259f0; --blue: #4f8cff; --green: #1fb37a; --amber: #e8a317; --red: #e5484d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; color: var(--ink);
+  font-family: "Noto Sans CJK SC", "PingFang SC", sans-serif;
+  background: linear-gradient(160deg, #fff4e8 0%, #f6efff 50%, #eaf3ff 100%); }
+.wrap { max-width: 860px; margin: 0 auto; padding: 36px 24px 64px; }
+h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: 1px;
+  background: linear-gradient(90deg, var(--orange), var(--purple)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sub { color: var(--mute); font-size: 14px; margin-bottom: 24px; }
+.card { background: var(--card); border-radius: 18px; padding: 22px 24px; margin-bottom: 18px;
+  box-shadow: 0 8px 28px rgba(90, 60, 30, .08); }
+.form { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--mute); }
+select, input { font: inherit; font-size: 17px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px;
+  background: #fff; color: var(--ink); outline: none; }
+select:focus, input:focus { border-color: var(--purple); }
+select { min-width: 270px; }
+input { width: 110px; }
+button.go { font: inherit; font-size: 17px; font-weight: 600; padding: 11px 26px; border: 0; border-radius: 13px; color: #fff; cursor: pointer;
+  background: linear-gradient(135deg, var(--orange), var(--purple)); box-shadow: 0 6px 18px rgba(162, 89, 240, .28); }
+button.go:disabled { opacity: .5; cursor: default; }
+.hint { font-size: 13px; color: var(--mute); margin-top: 12px; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+.job { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.job:first-of-type { border-top: 0; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.running .dot { background: var(--blue); animation: pulse 1.2s infinite; }
+.done .dot { background: var(--green); }
+.warn .dot { background: var(--amber); }
+.failed .dot { background: var(--red); }
+@keyframes pulse { 50% { opacity: .25; } }
+.job .t { font-weight: 600; }
+.job .m { color: var(--mute); font-size: 14px; margin-top: 2px; }
+.failed .m, .warn .m { color: #b5542a; }
+a.pdf { margin-left: auto; color: var(--blue); text-decoration: none; font-weight: 600; white-space: nowrap; }
+a.pdf:hover { text-decoration: underline; }
+.out { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px dashed var(--line); font-size: 15px; }
+.out:first-of-type { border-top: 0; }
+.tag { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: #eef4ff; color: var(--blue); }
+.when { color: var(--mute); font-size: 13px; }
+.empty { color: var(--mute); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>词句加量</h1>
+  <div class="sub">选一课、填句数，Gemini 照这课的词出中译日句子，排好版直接打印。一课 100 句大约 8 分钟，不用守着。</div>
+
+  <div class="card">
+    <div class="form">
+      <label>哪一课<select id="part"></select></label>
+      <label>几句<input id="count" type="number" min="1" max="300" value="100"></label>
+      <button class="go" id="go">出题并打印</button>
+    </div>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div class="card" id="jobsCard" hidden>
+    <h2>正在出 · 刚出完</h2>
+    <div id="jobs"></div>
+  </div>
+
+  <div class="card">
+    <h2>出过的</h2>
+    <div id="outs"></div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+let lessons = [], timer = null;
+
+async function loadLessons(keep) {
+  const d = await (await fetch('/api/lessons')).json();
+  lessons = d.lessons || [];
+  const sel = $('#part'), cur = sel.value;
+  sel.innerHTML = lessons.map(l =>
+    `<option value="${l.part}">第 ${l.part} 课（要练 ${l.targets} 个词${l.done ? '，出过' : ''}）</option>`).join('');
+  sel.value = keep && cur ? cur : (d.next || (lessons[0] && lessons[0].part));
+  hint();
+  const outs = d.outputs || [];
+  $('#outs').innerHTML = outs.length ? outs.map(o => {
+    const ver = o.name.includes('_') ? `（第 ${o.name.split('_')[1]} 版）` : '';
+    return `<div class="out"><span>第 ${o.part} 课${ver}</span><span class="tag">${o.n} 句</span>` +
+      `<span class="when">${esc(o.time)}</span>` +
+      (o.pdf ? `<a class="pdf" href="/pdf/${o.name}" target="_blank">打开 PDF</a>` : '') + `</div>`;
+  }).join('') : '<div class="empty">还没出过</div>';
+}
+
+function hint() {
+  const l = lessons.find(x => x.part == $('#part').value);
+  if (!l) { $('#hint').textContent = ''; return; }
+  const n = +$('#count').value || 0;
+  if (!l.targets) { $('#hint').textContent = '这课的词在背单词里都标成完全会了，没有要练的。'; return; }
+  const lo = Math.floor(n / l.targets), hi = Math.ceil(n / l.targets);
+  $('#hint').textContent = `这课一共 ${l.size} 个词，背单词里标了完全会的去掉，要练 ${l.targets} 个；` +
+    `${n} 句就是每个词 ${lo === hi ? lo : lo + '～' + hi} 句。`;
+}
+
+function dur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+}
+
+async function loadJobs() {
+  const js = await (await fetch('/api/jobs')).json();
+  $('#jobsCard').hidden = !js.length;
+  const now = Date.now();
+  $('#jobs').innerHTML = js.map(j => {
+    const t = j.state === 'running' ? '已经 ' + dur(now - j.started) : '用了 ' + dur(j.finished - j.started);
+    return `<div class="job ${j.state}"><span class="dot"></span><div>` +
+      `<div class="t">第 ${j.part} 课 · ${j.count} 句 · ${esc(j.stage)}</div>` +
+      `<div class="m">${esc(j.msg || '')}　${t}</div></div>` +
+      (j.pdf ? `<a class="pdf" href="/pdf/${j.pdf}" target="_blank">打开 PDF</a>` : '') + `</div>`;
+  }).join('');
+  const running = js.some(j => j.state === 'running');
+  if (running && !timer) timer = setInterval(loadJobs, 2000);
+  if (!running && timer) { clearInterval(timer); timer = null; loadLessons(true); }
+}
+
+async function go() {
+  const btn = $('#go');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({part: +$('#part').value, count: +$('#count').value})});
+    if (!r.ok) { alert(await r.text()); return; }
+    await loadJobs();
+  } finally {
+    setTimeout(() => { btn.disabled = false; }, 1500);
+  }
+}
+
+$('#go').onclick = go;
+$('#part').onchange = hint;
+$('#count').oninput = hint;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && document.activeElement !== $('#go')) { e.preventDefault(); go(); }
+});
+loadLessons(false);
+loadJobs();
+</script>
+</body>
+</html>
