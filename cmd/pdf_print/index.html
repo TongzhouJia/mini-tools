@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批量打印</title>
+<style>
+:root{
+  --bg1:#fff8ef; --bg2:#fde8d8; --ink:#3a2d27; --sub:#8f7a6c; --line:#f1e0d1; --soft:#fff4ea;
+  --coral1:#ff8f6b; --coral2:#ff5d7d; --teal1:#2bd3be; --teal2:#13a2cf; --purple1:#a98dff; --purple2:#7455f0;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{min-height:100vh;color:var(--ink);font-family:"Ubuntu Sans","Noto Sans CJK SC",system-ui,sans-serif;
+  background:linear-gradient(160deg,var(--bg1) 0%,var(--bg2) 100%) fixed}
+[hidden]{display:none !important}
+button,input{font:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:26px 36px 60px}
+h1{margin:0 0 16px;font-size:30px;letter-spacing:2px}
+.card{background:#fff;border-radius:22px;padding:20px 24px;box-shadow:0 10px 28px rgba(150,90,50,.10)}
+.bar{display:flex;gap:12px}
+.bar input{flex:1;min-width:0;font-size:16px;padding:11px 14px;border:1.5px solid var(--line);border-radius:14px;outline:none;color:var(--ink)}
+.bar input:focus{border-color:var(--purple1)}
+.btn{border:0;border-radius:14px;padding:11px 22px;font-size:16px;font-weight:800;color:#fff;cursor:pointer;white-space:nowrap}
+.btn:disabled{opacity:.5;cursor:default}
+.go{background:linear-gradient(135deg,var(--purple1),var(--purple2));box-shadow:0 7px 16px rgba(116,85,240,.25)}
+.print{background:linear-gradient(135deg,var(--coral1),var(--coral2));box-shadow:0 7px 16px rgba(255,93,125,.3);padding:12px 28px;font-size:17px}
+.ghost{background:var(--soft);color:var(--sub);border:1px solid var(--line)}
+.dirs{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.dir{border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:999px;padding:5px 13px;font-size:14px;cursor:pointer}
+.dir:hover{border-color:#e9c7ae}
+.dir.up{color:var(--sub)}
+.sticky{position:sticky;top:0;z-index:5;margin:16px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  background:rgba(255,255,255,.92);backdrop-filter:blur(6px)}
+.count{font-size:18px;font-weight:800}
+.count small{font-size:14px;color:var(--sub);font-weight:600;margin-left:6px}
+.msg{flex-basis:100%;font-size:14.5px;color:var(--sub);line-height:1.6}
+.msg.ok{color:#1a9a5e;font-weight:700}
+.msg.bad{color:#d0482f;font-weight:700}
+.sp{flex:1}
+#files{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.file{flex:0 1 auto;max-width:100%;padding:18px 20px}
+.file.wide{flex-basis:100%}
+.fhead{display:flex;align-items:baseline;gap:10px;margin:0 4px 10px}
+.fname{font-weight:800;font-size:16px;word-break:break-all}
+.fpages{color:var(--sub);font-size:14px;white-space:nowrap}
+.ferr{color:#d0482f;font-size:14px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.thumbs.few{grid-template-columns:repeat(var(--n),150px)}   /* 页少的文件按页数定宽，好几个文件并排放 */
+.th{position:relative;border:0;padding:6px 6px 4px;background:#fff;border-radius:14px;cursor:pointer;text-align:center;
+  box-shadow:0 4px 12px rgba(150,90,50,.10);transition:transform .08s ease, box-shadow .15s}
+.th:hover{box-shadow:0 6px 16px rgba(150,90,50,.18)}
+.th:active{transform:scale(.97)}
+.th img{display:block;width:100%;aspect-ratio:1/1.414;object-fit:contain;background:#faf6f2;border-radius:8px}
+.th img.ok{aspect-ratio:auto;background:none}
+.th .pn{font-size:13px;color:var(--sub);margin-top:4px;font-weight:700}
+.th.on{box-shadow:0 0 0 3px var(--teal2),0 8px 18px rgba(19,162,207,.25)}
+.th.on .pn{color:var(--teal2)}
+.badge{position:absolute;top:-8px;right:-8px;min-width:28px;height:28px;border-radius:999px;padding:0 7px;
+  background:linear-gradient(135deg,var(--teal1),var(--teal2));color:#fff;font-weight:800;font-size:14px;line-height:28px;box-shadow:0 4px 10px rgba(19,162,207,.35)}
+.empty{color:var(--sub);font-size:15px;margin:22px 4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>批量打印</h1>
+  <div class="card">
+    <div class="bar">
+      <input id="dir" placeholder="文件夹路径（文件管理器里 Ctrl+Alt+C 复制的路径直接粘）" spellcheck="false">
+      <button class="btn go" id="open">打开</button>
+    </div>
+    <div class="dirs" id="dirs"></div>
+  </div>
+
+  <div class="card sticky">
+    <span class="count" id="count">还没选</span>
+    <span class="sp"></span>
+    <button class="btn ghost" id="clear" hidden>全不选</button>
+    <button class="btn print" id="print" disabled>打印</button>
+    <div class="msg" id="msg">点小图选页，再点一下取消；按住 Shift 点＝把上回点的那张到这张中间的全选上。打的时候按页面上的先后，拼成一份一次送打印机。</div>
+  </div>
+
+  <div id="files"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let order = [];          // 页面上所有页，先后＝打印先后：{f, p, el}
+let sel = new Set();     // 选中的下标（order 里的）
+let last = -1;           // 上回点的下标（Shift 用）
+let nfiles = 0;
+
+async function load(dir){
+  $('#msg').className = 'msg';
+  let r;
+  try { r = await fetch('/api/list?dir=' + encodeURIComponent(dir || '')); }
+  catch (e) { say('连不上：' + e.message, 'bad'); return; }
+  if (!r.ok){ say((await r.text()).trim(), 'bad'); return; }
+  const d = await r.json();
+  $('#dir').value = d.dir;
+  $('#dirs').innerHTML = (d.parent ? `<button class="dir up" data-d="${esc(d.parent)}">↑ 上一层</button>` : '') +
+    d.dirs.map(n => `<button class="dir" data-d="${esc(d.dir + '/' + n)}">${esc(n)}</button>`).join('');
+  order = []; sel = new Set(); last = -1; nfiles = d.files.length;
+  $('#files').innerHTML = d.files.length ? d.files.map(f => {
+    const head = `<div class="fhead"><span class="fname">${esc(f.name)}</span>` +
+      (f.err ? `<span class="ferr">${esc(f.err)}</span>` : `<span class="fpages">${f.pages} 页</span>`) + '</div>';
+    let th = '';
+    for (let p = 1; p <= f.pages; p++){
+      const i = order.length;
+      order.push({f: f.path, p});
+      th += `<button class="th" data-i="${i}"><img loading="lazy" alt="" src="/api/thumb?f=${encodeURIComponent(f.path)}&p=${p}"><div class="pn">第 ${p} 页</div></button>`;
+    }
+    const few = f.pages > 0 && f.pages <= 6;
+    return `<div class="card file${few ? '' : ' wide'}">${head}<div class="thumbs${few ? ' few' : ''}" style="--n:${f.pages}">${th}</div></div>`;
+  }).join('') : '<div class="empty">这个文件夹里没有 PDF。</div>';
+  document.querySelectorAll('.th').forEach(b => { order[+b.dataset.i].el = b; });
+  document.querySelectorAll('.th img').forEach(img => { img.onload = () => img.classList.add('ok'); });
+  paint();
+}
+
+function say(text, kind){ const m = $('#msg'); m.textContent = text; m.className = 'msg' + (kind ? ' ' + kind : ''); }
+
+// 选中的标上序号（打印先后），顶上数一共几页、几个文件
+function paint(){
+  let k = 0;
+  const files = new Set();
+  order.forEach((o, i) => {
+    const on = sel.has(i);
+    o.el.classList.toggle('on', on);
+    let b = o.el.querySelector('.badge');
+    if (on){
+      k++; files.add(o.f);
+      if (!b){ b = document.createElement('span'); b.className = 'badge'; o.el.appendChild(b); }
+      b.textContent = k;
+    } else if (b) b.remove();
+  });
+  $('#count').innerHTML = k ? `选了 ${k} 页<small>${files.size} 个文件</small>` : (nfiles ? '还没选' : '');
+  $('#print').disabled = !k;
+  $('#print').textContent = k ? `打印 ${k} 页` : '打印';
+  $('#clear').hidden = !k;
+}
+
+$('#files').addEventListener('click', e => {
+  const b = e.target.closest('.th');
+  if (!b) return;
+  const i = +b.dataset.i;
+  if (e.shiftKey && last >= 0){
+    const [a, z] = last < i ? [last, i] : [i, last];
+    for (let j = a; j <= z; j++) sel.add(j);
+  } else if (sel.has(i)) sel.delete(i);
+  else sel.add(i);
+  last = i;
+  paint();
+});
+// Shift＋点别把中间的字选成一片蓝
+$('#files').addEventListener('mousedown', e => { if (e.shiftKey) e.preventDefault(); });
+
+$('#dirs').addEventListener('click', e => { const b = e.target.closest('.dir'); if (b) load(b.dataset.d); });
+$('#open').onclick = () => load($('#dir').value);
+$('#dir').addEventListener('keydown', e => { if (e.key === 'Enter') load($('#dir').value); });
+$('#clear').onclick = () => { sel = new Set(); last = -1; paint(); };
+
+$('#print').onclick = async () => {
+  const btn = $('#print');
+  const pages = [...sel].sort((a, b) => a - b).map(i => ({f: order[i].f, p: order[i].p}));
+  if (!pages.length || btn.disabled) return;
+  btn.disabled = true;
+  say(`正在拼 ${pages.length} 页、送打印机…`);
+  try {
+    const r = await fetch('/api/print', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Pdf-Print': '1'},
+      body: JSON.stringify({pages})});
+    if (!r.ok){ say((await r.text()).trim(), 'bad'); btn.disabled = false; return; }
+    const d = await r.json();
+    say(`已送打印机：${d.pages} 页一份（作业 ${d.job}）。打印机大约十几秒一页。`, 'ok');
+    sel = new Set(); last = -1; paint();
+  } catch (e) {
+    say('没送出去：' + e.message, 'bad'); btn.disabled = false;
+  }
+};
+
+load('');
+</script>
+</body>
+</html>
