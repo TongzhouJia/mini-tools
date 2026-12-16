@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mini-tools/cmd/beici/ciju"
 )
 
 //go:embed index.html
@@ -997,7 +999,7 @@ func expand(p string) string {
 }
 
 func main() {
-	flag.Usage = func() { fmt.Fprint(os.Stderr, help, "\n开关：\n"); flag.PrintDefaults() }
+	flag.Usage = func() { fmt.Fprint(os.Stderr, help, "\n", ciju.Help, "\n开关：\n"); flag.PrintDefaults() }
 	for _, a := range os.Args[1:] {
 		if a == "help" {
 			flag.Usage()
@@ -1033,6 +1035,11 @@ func main() {
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/undo", s.handleUndo)
 	mux.HandleFunc("/api/audio", s.handleAudio)
+	// 词句加量（原来的 :8098）：日语目录＝按份拆分往上两层；「完全会」直接读背单词自己的进度文件
+	cc := ciju.Defaults()
+	cc.Dir = filepath.Dir(filepath.Dir(s.dir))
+	cc.Beici = s.statePath()
+	ciju.Register(mux, cc)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

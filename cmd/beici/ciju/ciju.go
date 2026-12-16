@@ -1,6 +1,8 @@
-// ciju_jialiang: 词句加量——网页上选一课、填句数，让 Gemini（agy 命令行）照这课的词出中译日句子，
-// 排成跟「词句」一样的 A4 PDF，直接送打印机。
-package main
+// Package ciju：词句加量——背单词首页上的那一块。
+// 勾几课、填每课几句，让 Gemini（agy 命令行）照每课的词出中译日句子，排成跟「词句」一样的 A4 PDF；
+// 点「出题并打印」就直接送打印机，点「出题」只出 PDF 不打。
+// 原来是单独的 ciju_jialiang（:8098），2026-12-16 他让并进背单词（:8097）。
+package ciju
 
 import (
 	"bytes"
@@ -8,7 +10,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"html"
 	"io"
@@ -26,87 +27,74 @@ import (
 	"time"
 )
 
-//go:embed index.html
-var indexHTML []byte
-
 //go:embed prompt.txt
 var promptText string
 
 var promptTmpl = template.Must(template.New("prompt").Parse(promptText))
 
-const help = `ciju_jialiang —— 词句加量（默认 :8098）
-
-干什么：
-  网页上选一课、填句数，点「出题并打印」（回车也行），然后不用管：
-  1. 从「日语/词句/按份拆分/NNN.csv」取这一课的词，去掉背单词（beici）里标了「完全会」的，
+// Help：拼进 beici -h 的那一段。
+const Help = `词句加量（首页下面那一块，原来单独的 :8098）：
+  勾几课（可以连着勾两三课）、填「每课几句」，点「出题」或「出题并打印」，然后不用管：
+  1. 从「日语/词句/按份拆分/NNN.csv」取那课的词，去掉背单词里标了「完全会」的，
      词序.csv 里这一课、但按份拆分里已经删掉的词，也当成他会的；
-  2. 让 Gemini（agy 命令行，默认模型 gemini-4-carbon-high）照固定要求出中译日句子：
+  2. 让 Gemini（agy 命令行，模型 gemini-4-carbon-high）照固定要求出中译日句子：
      一句一个目标词，句数按词平均摊，格式跟词句一样；交回来的看不懂或句数差一成以上，自动重出一回；
   3. 存成 日语/词句加量/NNN.csv（同一课再出一次存成 NNN_2.csv、NNN_3.csv…，不盖旧的），
-     排成跟词句一样的 A4 PDF 存进 日语/词句加量/打印/NNN.pdf，送打印机，
-     送出去以后往 ~/temp/打印过的/ 存一份 词句加量_NNN.csv。
-  不经过人工检查。一课 100 句大约 8 分钟，几课可以同时出。
-
-开关：
-  -port     端口（默认 8098，监听 0.0.0.0，手机上也能开 PDF）
-  -dir      日语目录（默认 ~/Documents/我太想进步了🥺/日语）
-  -beici    背单词进度文件（默认 ~/.local/share/beici/state.json），读不到就当没有完全会的
-  -model    agy 用的模型（默认 gemini-4-carbon-high；别用 hydrogen）
-  -agy      agy 路径（默认 ~/.local/bin/agy）
-  -printer  打印机队列名（默认 Lenovo_L100W_AF_8F_1C）
-  -printed  打过的 CSV 快照目录（默认 ~/temp/打印过的）
-  -data     工作目录（默认 ~/.local/share/ciju_jialiang），每次出题一个子目录，
-            里面有发给 Gemini 的 prompt.txt、它原样交回来的 out.txt 和 err.txt，出问题先看这里
-
-出题要求在嵌进程序的 prompt.txt 里，改要求就改那个文件再重新装。
-
-依赖：
-  agy（要已登录；从国内连 Gemini 要走梯子，systemd 单元里设了 HTTPS_PROXY）、chromium（出 PDF）、lp（打印）。
+     排成跟词句一样的 A4 PDF 存进 日语/词句加量/打印/NNN.pdf；
+     「出题并打印」还会送打印机，送出去以后往 ~/temp/打印过的/ 存一份 词句加量_NNN.csv；「出题」到 PDF 为止。
+  勾了几课就同时出几课，每课各出填的那么多句。不经过人工检查。一课 100 句大约 5～8 分钟。
+  出题要求在嵌进程序的 ciju/prompt.txt 里。每次出题的原始材料（发给 Gemini 的 prompt.txt、
+  它原样交回来的 out.txt、err.txt）在 ~/.local/share/ciju_jialiang/work/，出问题先看这里。
   打印机没开（队列不在）时 lp 会失败：PDF 和 CSV 照样存好，页面上写「没打出来」。
+  依赖：agy（要已登录；连 Gemini 要走梯子，单元里设了 HTTPS_PROXY）、chromium（出 PDF）、lp（打印）、pdfinfo。
 `
 
-type config struct {
-	port, dir, beici, model, agy, printer, printed, data string
+// Config：日语目录、背单词进度文件、agy 和打印机这些。
+type Config struct {
+	Dir     string // 日语目录（底下有 词句/按份拆分、词句/词序.csv、词句加量）
+	Beici   string // 背单词进度 state.json，读不到就当没有完全会的
+	Model   string // agy 用的模型
+	Agy     string // agy 路径
+	Printer string // 打印机队列名
+	Printed string // 打过的 CSV 快照目录
+	Data    string // 工作目录（每次出题一个子目录）
 }
-
-var cfg config
 
 func home(p string) string {
 	h, _ := os.UserHomeDir()
 	return filepath.Join(h, p)
 }
 
-func main() {
-	flag.Usage = func() { fmt.Fprint(os.Stderr, help) }
-	flag.StringVar(&cfg.port, "port", "8098", "端口")
-	flag.StringVar(&cfg.dir, "dir", home("Documents/我太想进步了🥺/日语"), "日语目录")
-	flag.StringVar(&cfg.beici, "beici", home(".local/share/beici/state.json"), "背单词进度")
-	flag.StringVar(&cfg.model, "model", "gemini-4-carbon-high", "agy 模型")
-	flag.StringVar(&cfg.agy, "agy", home(".local/bin/agy"), "agy 路径")
-	flag.StringVar(&cfg.printer, "printer", "Lenovo_L100W_AF_8F_1C", "打印机队列名")
-	flag.StringVar(&cfg.printed, "printed", home("temp/打印过的"), "打过的 CSV 快照目录")
-	flag.StringVar(&cfg.data, "data", home(".local/share/ciju_jialiang"), "工作目录")
-	flag.Parse()
-	for _, b := range []string{cfg.agy, "chromium", "lp"} {
+// Defaults：跟原来 ciju_jialiang 一样的默认值。
+func Defaults() Config {
+	return Config{
+		Dir:     home("Documents/我太想进步了🥺/日语"),
+		Beici:   home(".local/share/beici/state.json"),
+		Model:   "gemini-4-carbon-high",
+		Agy:     home(".local/bin/agy"),
+		Printer: "Lenovo_L100W_AF_8F_1C",
+		Printed: home("temp/打印过的"),
+		Data:    home(".local/share/ciju_jialiang"),
+	}
+}
+
+var cfg Config
+
+// Register：把词句加量的接口挂到背单词的 mux 上。缺命令只记日志，背单词照常起。
+func Register(mux *http.ServeMux, c Config) {
+	cfg = c
+	for _, b := range []string{cfg.Agy, "chromium", "lp", "pdfinfo"} {
 		if _, err := exec.LookPath(b); err != nil {
-			log.Fatalf("找不到 %s：%v", b, err)
+			log.Printf("词句加量：找不到 %s（%v），出题会失败", b, err)
 		}
 	}
-	if err := os.MkdirAll(cfg.data, 0o755); err != nil {
-		log.Fatal(err)
+	if err := os.MkdirAll(cfg.Data, 0o755); err != nil {
+		log.Printf("词句加量：建不了工作目录：%v", err)
 	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(indexHTML)
-	})
-	mux.HandleFunc("GET /api/lessons", apiLessons)
-	mux.HandleFunc("GET /api/jobs", apiJobs)
-	mux.HandleFunc("POST /api/run", apiRun)
-	mux.HandleFunc("GET /pdf/{name}", servePDF)
-	log.Printf("词句加量：http://127.0.0.1:%s", cfg.port)
-	log.Fatal(http.ListenAndServe("0.0.0.0:"+cfg.port, mux))
+	mux.HandleFunc("GET /api/ciju/lessons", apiLessons)
+	mux.HandleFunc("GET /api/ciju/jobs", apiJobs)
+	mux.HandleFunc("POST /api/ciju/run", apiRun)
+	mux.HandleFunc("GET /ciju/pdf/{name}", servePDF)
 }
 
 // ---------- 词表 ----------
@@ -143,7 +131,7 @@ func readCSV(path string) ([]map[string]string, error) {
 }
 
 func lessonPath(part int) string {
-	return filepath.Join(cfg.dir, "词句", "按份拆分", fmt.Sprintf("%03d.csv", part))
+	return filepath.Join(cfg.Dir, "词句", "按份拆分", fmt.Sprintf("%03d.csv", part))
 }
 
 // knownIDs：背单词里标了「完全会」的词（按序号）。
@@ -154,7 +142,7 @@ func knownIDs() map[string]bool {
 		} `json:"words"`
 	}
 	m := map[string]bool{}
-	b, err := os.ReadFile(cfg.beici)
+	b, err := os.ReadFile(cfg.Beici)
 	if err != nil {
 		return m
 	}
@@ -197,7 +185,7 @@ func lessonWords(part int, kn map[string]bool, order []map[string]string) (targe
 }
 
 func wordOrder() []map[string]string {
-	rows, _ := readCSV(filepath.Join(cfg.dir, "词句", "词序.csv"))
+	rows, _ := readCSV(filepath.Join(cfg.Dir, "词句", "词序.csv"))
 	return rows
 }
 
@@ -248,7 +236,7 @@ type output struct {
 	mod  time.Time
 }
 
-func outDir() string { return filepath.Join(cfg.dir, "词句加量") }
+func outDir() string { return filepath.Join(cfg.Dir, "词句加量") }
 func pdfDir() string { return filepath.Join(outDir(), "打印") }
 
 func outputs() []output {
@@ -295,7 +283,7 @@ type lessonInfo struct {
 }
 
 func apiLessons(w http.ResponseWriter, r *http.Request) {
-	files, _ := filepath.Glob(filepath.Join(cfg.dir, "词句", "按份拆分", "[0-9][0-9][0-9].csv"))
+	files, _ := filepath.Glob(filepath.Join(cfg.Dir, "词句", "按份拆分", "[0-9][0-9][0-9].csv"))
 	sort.Strings(files)
 	kn, order := knownIDs(), wordOrder()
 	outs := outputs()
@@ -303,7 +291,7 @@ func apiLessons(w http.ResponseWriter, r *http.Request) {
 	for _, o := range outs {
 		done[o.Part]++
 	}
-	var ls []lessonInfo
+	ls := []lessonInfo{}
 	next := 0
 	for _, f := range files {
 		part, _ := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".csv"))
@@ -315,6 +303,9 @@ func apiLessons(w http.ResponseWriter, r *http.Request) {
 		if next == 0 && done[part] == 0 && len(t) > 0 {
 			next = part
 		}
+	}
+	if outs == nil {
+		outs = []output{}
 	}
 	writeJSON(w, map[string]any{"lessons": ls, "next": next, "outputs": outs})
 }
@@ -329,6 +320,7 @@ type job struct {
 	Part     int    `json:"part"`
 	Count    int    `json:"count"`
 	Words    int    `json:"words"`
+	Print    bool   `json:"print"`
 	State    string `json:"state"` // running / done / warn / failed
 	Stage    string `json:"stage"`
 	Msg      string `json:"msg"`
@@ -354,36 +346,70 @@ func apiJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// apiRun：一次可以勾好几课（parts），每课各出 count 句；print＝出完送不送打印机。
+// 先把每课都检查一遍，有一课不行就一课都不开，免得出一半。
 func apiRun(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Part, Count int }
+	var req struct {
+		Parts []int `json:"parts"`
+		Count int   `json:"count"`
+		Print bool  `json:"print"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "请求看不懂", http.StatusBadRequest)
 		return
 	}
+	if len(req.Parts) == 0 {
+		http.Error(w, "先勾一课", http.StatusBadRequest)
+		return
+	}
+	if len(req.Parts) > 10 {
+		http.Error(w, "一次最多勾 10 课", http.StatusBadRequest)
+		return
+	}
 	if req.Count < 1 || req.Count > 300 {
-		http.Error(w, "句数要在 1～300 之间", http.StatusBadRequest)
+		http.Error(w, "每课几句要在 1～300 之间", http.StatusBadRequest)
 		return
 	}
-	t, k, err := lessonWords(req.Part, knownIDs(), wordOrder())
-	if err != nil {
-		http.Error(w, fmt.Sprintf("第 %d 课的词表读不了：%v", req.Part, err), http.StatusBadRequest)
-		return
+	type plan struct {
+		part   int
+		target []vocab
+		known  []string
 	}
-	if len(t) == 0 {
-		http.Error(w, fmt.Sprintf("第 %d 课的词在背单词里都标成完全会了，没有要练的", req.Part), http.StatusBadRequest)
-		return
+	kn, order := knownIDs(), wordOrder()
+	var plans []plan
+	seen := map[int]bool{}
+	for _, part := range req.Parts {
+		if seen[part] {
+			continue
+		}
+		seen[part] = true
+		t, k, err := lessonWords(part, kn, order)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("第 %d 课的词表读不了：%v", part, err), http.StatusBadRequest)
+			return
+		}
+		if len(t) == 0 {
+			http.Error(w, fmt.Sprintf("第 %d 课的词在背单词里都标成完全会了，没有要练的", part), http.StatusBadRequest)
+			return
+		}
+		if req.Count < len(t) {
+			http.Error(w, fmt.Sprintf("第 %d 课要练 %d 个词，每课至少要 %d 句", part, len(t), len(t)), http.StatusBadRequest)
+			return
+		}
+		plans = append(plans, plan{part, t, k})
 	}
-	if req.Count < len(t) {
-		http.Error(w, fmt.Sprintf("第 %d 课要练 %d 个词，句数至少要 %d", req.Part, len(t), len(t)), http.StatusBadRequest)
-		return
+	var started []job
+	for _, p := range plans {
+		mu.Lock()
+		j := &job{ID: nextID, Part: p.part, Count: req.Count, Words: len(p.target), Print: req.Print,
+			State: "running", Stage: "出题中", Msg: "Gemini 在写", Started: time.Now().UnixMilli()}
+		nextID++
+		jobs = append(jobs, j)
+		started = append(started, *j)
+		mu.Unlock()
+		go run(j, p.target, p.known)
 	}
-	mu.Lock()
-	j := &job{ID: nextID, Part: req.Part, Count: req.Count, Words: len(t), State: "running", Stage: "出题中", Msg: "Gemini 在写", Started: time.Now().UnixMilli()}
-	nextID++
-	jobs = append(jobs, j)
-	mu.Unlock()
-	go run(j, t, k)
-	writeJSON(w, j)
+	writeJSON(w, started)
 }
 
 func servePDF(w http.ResponseWriter, r *http.Request) {
@@ -401,11 +427,11 @@ func run(j *job, targets []vocab, known []string) {
 	set := func(f func()) { mu.Lock(); f(); mu.Unlock() }
 	fail := func(msg string) {
 		set(func() { j.State, j.Stage, j.Msg, j.Finished = "failed", "失败", msg, time.Now().UnixMilli() })
-		log.Printf("第 %d 课失败：%s", j.Part, msg)
+		log.Printf("词句加量第 %d 课失败：%s", j.Part, msg)
 	}
-	log.Printf("第 %d 课开始：%d 个词、%d 句", j.Part, len(targets), j.Count)
+	log.Printf("词句加量第 %d 课开始：%d 个词、%d 句、打印=%v", j.Part, len(targets), j.Count, j.Print)
 	prompt := buildPrompt(j.Part, j.Count, targets, known)
-	work := filepath.Join(cfg.data, "work", fmt.Sprintf("%s-%03d-%d", time.Now().Format("20060102-150405"), j.Part, j.ID))
+	work := filepath.Join(cfg.Data, "work", fmt.Sprintf("%s-%03d-%d", time.Now().Format("20060102-150405"), j.Part, j.ID))
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		fail(err.Error())
 		return
@@ -429,7 +455,7 @@ func run(j *job, targets []vocab, known []string) {
 		if err == nil {
 			break
 		}
-		log.Printf("第 %d 课第 %d 回：%v", j.Part, try, err)
+		log.Printf("词句加量第 %d 课第 %d 回：%v", j.Part, try, err)
 		if try == 2 {
 			fail("Gemini 两回都没交好：" + err.Error() + "（原样输出在 " + work + "）")
 			return
@@ -460,6 +486,14 @@ func run(j *job, targets []vocab, known []string) {
 		return
 	}
 	pages := pdfPages(pdfPath)
+	if !j.Print {
+		set(func() {
+			j.PDF, j.State, j.Stage, j.Finished = name, "done", "出好了", time.Now().UnixMilli()
+			j.Msg = fmt.Sprintf("%d 句%s，PDF 存好了（没打印）", len(rows), pages)
+		})
+		log.Printf("词句加量第 %d 课出好了：%s，%d 句（没打印）", j.Part, name, len(rows))
+		return
+	}
 	set(func() {
 		j.PDF, j.Stage, j.Msg = name, "送打印机", fmt.Sprintf("%d 句%s，正在送打印机", len(rows), pages)
 	})
@@ -470,20 +504,20 @@ func run(j *job, targets []vocab, known []string) {
 			j.State, j.Stage, j.Finished = "warn", "没打出来", time.Now().UnixMilli()
 			j.Msg = fmt.Sprintf("%d 句%s，PDF 存好了，送打印机失败：%v", len(rows), pages, err)
 		})
-		log.Printf("第 %d 课打印失败：%v", j.Part, err)
+		log.Printf("词句加量第 %d 课打印失败：%v", j.Part, err)
 		return
 	}
-	os.MkdirAll(cfg.printed, 0o755)
-	copyFile(csvPath, filepath.Join(cfg.printed, "词句加量_"+name+".csv"))
+	os.MkdirAll(cfg.Printed, 0o755)
+	copyFile(csvPath, filepath.Join(cfg.Printed, "词句加量_"+name+".csv"))
 	set(func() {
 		j.State, j.Stage, j.Finished = "done", "完成", time.Now().UnixMilli()
 		j.Msg = fmt.Sprintf("%d 句%s，已送打印机（%s）", len(rows), pages, id)
 	})
-	log.Printf("第 %d 课完成：%s，%d 句，打印作业 %s", j.Part, name, len(rows), id)
+	log.Printf("词句加量第 %d 课完成：%s，%d 句，打印作业 %s", j.Part, name, len(rows), id)
 }
 
 func runAgy(dir, prompt string) (string, error) {
-	cmd := exec.Command(cfg.agy, "-p", prompt, "--model", cfg.model, "--sandbox",
+	cmd := exec.Command(cfg.Agy, "-p", prompt, "--model", cfg.Model, "--sandbox",
 		"--output-format", "text", "--print-timeout", "40m")
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
@@ -622,12 +656,14 @@ func makePDF(page, pdfPath, work string) error {
 	return nil
 }
 
+var pagesRe = regexp.MustCompile(`Pages:\s+(\d+)`)
+
 func pdfPages(pdf string) string {
 	out, err := exec.Command("pdfinfo", pdf).Output()
 	if err != nil {
 		return ""
 	}
-	if m := regexp.MustCompile(`Pages:\s+(\d+)`).FindSubmatch(out); m != nil {
+	if m := pagesRe.FindSubmatch(out); m != nil {
 		return "、" + string(m[1]) + " 页"
 	}
 	return ""
@@ -636,7 +672,7 @@ func pdfPages(pdf string) string {
 var lpIDRe = regexp.MustCompile(`request id is (\S+)`)
 
 func printPDF(pdf string) (string, error) {
-	out, err := exec.Command("lp", "-d", cfg.printer, pdf).CombinedOutput()
+	out, err := exec.Command("lp", "-d", cfg.Printer, pdf).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%v %s", err, strings.TrimSpace(string(out)))
 	}

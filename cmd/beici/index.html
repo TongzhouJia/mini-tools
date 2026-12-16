@@ -144,6 +144,45 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .sum-note{color:var(--sub);font-size:16px;margin-top:18px;line-height:1.6}
 .sum-btns{max-width:760px;margin:16px auto 0;display:grid;gap:12px}
 
+/* ---------- 词句加量（原来的 :8098，12-16 并进来） ---------- */
+.ciju{margin-top:22px}
+.ciju-head{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+.ciju-sub{color:var(--sub);font-size:14.5px;line-height:1.6}
+.parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px;margin:16px 0 4px}
+.part{position:relative;border:1.5px solid var(--line);background:var(--soft);border-radius:12px;padding:8px 0;text-align:center;
+  font-weight:800;font-size:15px;color:var(--ink);cursor:pointer;user-select:none;font-variant-numeric:tabular-nums;transition:transform .08s ease}
+.part input{position:absolute;opacity:0;pointer-events:none}
+.part:hover{border-color:#e9c7ae}
+.part:active{transform:scale(.95)}
+.part.on{background:linear-gradient(135deg,var(--teal1),var(--teal2));border-color:transparent;color:#fff;box-shadow:0 6px 14px rgba(19,162,207,.25)}
+.part.made::after{content:"";position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--green2)}
+.part.on.made::after{background:#fff}
+.part.off{opacity:.35;cursor:default}
+.ciju-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+.ciju-row label{display:flex;align-items:center;gap:10px;color:var(--sub);font-weight:700;font-size:15px}
+.ciju-row input{font:inherit;font-size:18px;font-weight:700;width:96px;padding:9px 12px;border:1.5px solid var(--line);border-radius:12px;color:var(--ink);background:#fff;outline:none}
+.ciju-row input:focus{border-color:var(--purple1)}
+.ciju-row .btn{width:auto;padding:13px 28px;font-size:17px}
+.ciju-hint{color:var(--sub);font-size:14.5px;line-height:1.6;margin-top:10px}
+.ciju-hint.bad{color:#d0482f;font-weight:700}
+.ciju-list{margin-top:18px}
+.ciju-list .label{margin-bottom:4px}
+.job,.out{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.jdot{width:11px;height:11px;border-radius:50%;flex:none}
+.job.running .jdot{background:var(--teal2);animation:pulse 1.2s infinite}
+.job.done .jdot{background:var(--green2)}
+.job.warn .jdot{background:var(--amber2)}
+.job.failed .jdot{background:var(--orange2)}
+@keyframes pulse{50%{opacity:.25}}
+.job .jt{font-weight:800}
+.job .jm{color:var(--sub);font-size:14px;margin-top:2px}
+.job.failed .jm,.job.warn .jm{color:#c0582f}
+a.pdf{margin-left:auto;color:var(--teal2);font-weight:800;text-decoration:none;white-space:nowrap}
+a.pdf:hover{text-decoration:underline}
+.out .on-n{font-size:13px;font-weight:700;color:var(--teal2);background:#e6f8f6;border-radius:999px;padding:2px 10px}
+.out .when{color:var(--sub);font-size:13.5px}
+.more{border:0;background:none;color:var(--sub);font-size:14px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:10px 0 0}
+
 .toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);opacity:0;pointer-events:none;
   background:#3a2d27;color:#fff;border-radius:999px;padding:12px 20px;font-size:16px;font-weight:700;transition:all .25s ease;max-width:88vw;text-align:center;z-index:9}
 .toast.show{opacity:.96;transform:translate(-50%,0)}
@@ -195,6 +234,22 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
     <div class="pill p-recall"><b id="sRecall">—</b><span id="sRecallLabel">最近7天想起来</span></div>
   </div>
   <div class="caption" id="caption"></div>
+
+  <div class="card ciju" id="ciju">
+    <div class="ciju-head">
+      <div class="label">词句加量</div>
+      <div class="ciju-sub">勾几课（带绿点的是出过的）、填每课几句，Gemini 照每课的词出中译日句子，排好版存成 PDF。勾几课就同时出几课，一课 100 句大约 5～8 分钟。</div>
+    </div>
+    <div class="parts" id="parts"></div>
+    <div class="ciju-row">
+      <label>每课几句 <input id="cijuCount" type="number" min="1" max="300" value="100"></label>
+      <button class="btn teal" id="cijuMake">出题</button>
+      <button class="btn coral" id="cijuPrint">出题并打印</button>
+    </div>
+    <div class="ciju-hint" id="cijuHint"></div>
+    <div class="ciju-list" id="cijuJobs" hidden></div>
+    <div class="ciju-list" id="cijuOuts"></div>
+  </div>
 
   <div class="card rule">
     <div class="label">哪天复习怎么排的</div>
@@ -630,6 +685,7 @@ document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown',
 
 document.addEventListener('keydown', e => {
   if (e.repeat || e.altKey) return;
+  if (e.target.closest && e.target.closest('#ciju')) return;   // 在词句加量那块里打字，别触发背单词的按键
   const k = e.code;
   if (e.ctrlKey || e.metaKey){
     if (k === 'KeyZ' && S && S.undo){ e.preventDefault(); undo(); }
@@ -659,10 +715,110 @@ document.addEventListener('keydown', e => {
   if (k === 'Escape'){ quit(); }
 });
 
+
+// ---------- 词句加量（原来的 :8098，12-16 并进来）：勾几课、每课几句，出题／出题并打印 ----------
+const C = {lessons: [], sel: new Set(), outs: [], all: false, timer: null};
+
+async function cijuLoad(first){
+  let d;
+  try { d = await (await fetch('/api/ciju/lessons')).json(); } catch { return; }
+  C.lessons = d.lessons || [];
+  C.outs = d.outputs || [];
+  if (first && d.next) C.sel.add(d.next);   // 默认勾上第一个没出过的课
+  cijuParts(); cijuHint(); cijuOuts();
+}
+
+function cijuParts(){
+  $('#parts').innerHTML = C.lessons.map(l => {
+    const on = C.sel.has(l.part);
+    const tip = l.targets ? `第 ${l.part} 课：要练 ${l.targets} 个词${l.done ? `，出过 ${l.done} 回` : ''}` : `第 ${l.part} 课的词都标成完全会了`;
+    return `<label class="part${on ? ' on' : ''}${l.done ? ' made' : ''}${l.targets ? '' : ' off'}" title="${tip}">` +
+      `<input type="checkbox" value="${l.part}"${on ? ' checked' : ''}${l.targets ? '' : ' disabled'}>${l.part}</label>`;
+  }).join('');
+}
+
+function cijuHint(msg){
+  const h = $('#cijuHint');
+  h.classList.toggle('bad', !!msg);
+  if (msg){ h.textContent = msg; return; }
+  const n = +$('#cijuCount').value || 0;
+  const ls = C.lessons.filter(l => C.sel.has(l.part)).sort((a, b) => a.part - b.part);
+  if (!ls.length){ h.textContent = '先勾一课。'; return; }
+  const per = ls.map(l => {
+    const lo = Math.floor(n / l.targets), hi = Math.ceil(n / l.targets);
+    return `第 ${l.part} 课要练 ${l.targets} 个词（每个词 ${lo === hi ? lo : lo + '～' + hi} 句）`;
+  });
+  h.textContent = `勾了 ${ls.length} 课，每课 ${n} 句${ls.length > 1 ? `，一共 ${n * ls.length} 句` : ''}：${per.join('；')}。`;
+}
+
+function cijuOuts(){
+  const list = C.all ? C.outs : C.outs.slice(0, 8);
+  $('#cijuOuts').innerHTML = '<div class="label">出过的</div>' + (C.outs.length ? list.map(o => {
+    const ver = o.name.includes('_') ? `（第 ${o.name.split('_')[1]} 版）` : '';
+    return `<div class="out"><span>第 ${o.part} 课${ver}</span><span class="on-n">${o.n} 句</span><span class="when">${esc(o.time)}</span>` +
+      (o.pdf ? `<a class="pdf" href="/ciju/pdf/${o.name}" target="_blank">打开 PDF</a>` : '') + '</div>';
+  }).join('') : '<div class="out when">还没出过</div>') +
+    (C.outs.length > 8 ? `<button class="more" id="cijuMore">${C.all ? '收起' : `看全部 ${C.outs.length} 份`}</button>` : '');
+}
+
+function dur(ms){ const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)} 分 ${s % 60} 秒`; }
+
+async function cijuJobs(){
+  let js;
+  try { js = await (await fetch('/api/ciju/jobs')).json(); } catch { return; }
+  const now = Date.now(), box = $('#cijuJobs');
+  box.hidden = !js.length;
+  box.innerHTML = '<div class="label">正在出 · 刚出完</div>' + js.map(j => {
+    const t = j.state === 'running' ? '已经 ' + dur(now - j.started) : '用了 ' + dur(j.finished - j.started);
+    return `<div class="job ${j.state}"><span class="jdot"></span><div>` +
+      `<div class="jt">第 ${j.part} 课 · ${j.count} 句 · ${j.print ? '' : '只出题 · '}${esc(j.stage)}</div>` +
+      `<div class="jm">${esc(j.msg || '')}　${t}</div></div>` +
+      (j.pdf ? `<a class="pdf" href="/ciju/pdf/${j.pdf}" target="_blank">打开 PDF</a>` : '') + '</div>';
+  }).join('');
+  const running = js.some(j => j.state === 'running');
+  if (running && !C.timer) C.timer = setInterval(cijuJobs, 2000);
+  if (!running && C.timer){ clearInterval(C.timer); C.timer = null; cijuLoad(false); }
+}
+
+async function cijuGo(print){
+  const btns = [$('#cijuMake'), $('#cijuPrint')];
+  if (btns.some(b => b.disabled)) return;
+  const parts = [...C.sel].sort((a, b) => a - b);
+  if (!parts.length){ cijuHint('先勾一课。'); return; }
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    const r = await fetch('/api/ciju/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({parts, count: +$('#cijuCount').value, print})});
+    if (!r.ok){ cijuHint((await r.text()).trim()); return; }
+    toast(`${parts.length} 课开始出了${print ? '，出完直接打印' : '，只出 PDF 不打印'}`);
+    C.sel.clear(); cijuParts(); cijuHint();
+    await cijuJobs();
+  } catch (err) {
+    cijuHint('没连上背单词的服务：' + err.message);
+  } finally {
+    setTimeout(() => btns.forEach(b => { b.disabled = false; }), 1500);
+  }
+}
+
+// 点格子、按钮、链接都别让它拿焦点：焦点留在这块里，首页回车就不灵了（链接还会被回车再开一遍）
+$('#ciju').addEventListener('mousedown', e => { if (e.target.closest('a,button,label')) e.preventDefault(); });
+$('#parts').addEventListener('change', e => {
+  const p = +e.target.value;
+  if (e.target.checked) C.sel.add(p); else C.sel.delete(p);
+  e.target.parentElement.classList.toggle('on', e.target.checked);
+  cijuHint();
+});
+$('#cijuCount').addEventListener('input', () => cijuHint());
+$('#cijuMake').onclick = () => cijuGo(false);
+$('#cijuPrint').onclick = () => cijuGo(true);
+$('#cijuOuts').addEventListener('click', e => { if (e.target.id === 'cijuMore'){ C.all = !C.all; cijuOuts(); } });
+
 // 在别的窗口背过，回到这页时刷新一下首页的数
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#home').hidden) loadHome(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#home').hidden){ loadHome(); cijuLoad(false); } });
 
 loadHome();
+cijuLoad(true);
+cijuJobs();
 </script>
 </body>
 </html>
