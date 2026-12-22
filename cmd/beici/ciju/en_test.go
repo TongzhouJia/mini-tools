@@ -24,32 +24,25 @@ func enFixture(t *testing.T) {
 		"4,混,请别【喂】鸟。,Please don't 【feed】 the birds.,feed,\n"+
 		"5,混,光说【解决】不了问题。,\"Talking won't 【solve】 it, OK?\",solve,\n")
 	w("词句/接法.csv", "份,接法,一句话,例句中文,例句英文\n1,挂到句尾,先地点后时间。,我昨晚遇见了她。,I met her last night.\n")
-	w("state.json", "")
-	os.WriteFile(filepath.Join(root, "state.json"), []byte(`{"words":{"e1":{"status":"known"},"e2":{"status":"learning"}}}`), 0o644)
-	cfg = Config{Dir: root, Beici: filepath.Join(root, "state.json"), Data: filepath.Join(root, "data")}
+	cfg = Config{Dir: root, Data: filepath.Join(root, "data")}
 }
 
-// 完全会的词，它的几句都不印；还没写到的课给空的、不报错。
+// 整课都印；还没写到的课给空的、不报错。
 func TestEnPick(t *testing.T) {
 	enFixture(t)
-	rows, words, size, err := enPick(1, knownIDs())
-	if err != nil || words != 1 || size != 2 || len(rows) != 2 {
-		t.Fatalf("要 1 个词 2 句（这课 2 个词），得到 %d 个词 %d 句 size=%d err=%v", words, len(rows), size, err)
+	rows, size, err := enPick(1)
+	if err != nil || size != 2 || len(rows) != 5 {
+		t.Fatalf("要 2 个词 5 句，得到 %d 个词 %d 句 err=%v", size, len(rows), err)
 	}
-	for _, r := range rows {
-		if r.Word != "feed" {
-			t.Fatalf("solve 完全会了还印：%+v", r)
-		}
-	}
-	rows, words, _, err = enPick(2, knownIDs())
-	if err != nil || len(rows) != 0 || words != 1 {
-		t.Fatalf("第 2 课没写句子，该给空的：%d 句 %d 个词 %v", len(rows), words, err)
+	rows, size, err = enPick(2)
+	if err != nil || len(rows) != 0 || size != 1 {
+		t.Fatalf("第 2 课没写句子，该给空的：%d 句 %d 个词 %v", len(rows), size, err)
 	}
 }
 
 func TestEnPage(t *testing.T) {
 	enFixture(t)
-	rows, _, _, _ := enPick(1, map[string]bool{})
+	rows, _, _ := enPick(1)
 	h := enPage(1, enHow(1), rows)
 	for _, want := range []string{"英语词句 · 第 1 课", "今天往上接：挂到句尾", "<b>solved</b>", "<u>yesterday</u>", "换个场景", `<tr class="s2">`} {
 		if !strings.Contains(h, want) {

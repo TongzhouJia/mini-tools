@@ -19,10 +19,10 @@ import (
 
 // HelpEn：英语那份「写句子」的说明，拼进 beici -h。
 const HelpEn = `写句子（英语那份首页下面那一块）：
-  句子是事先写好的，在 英语/词句/NNN.csv（句号,步,中文,英文,词,注），这里不现出题，只做三件事：
-  1. 把背单词里标了「完全会」的词的句子去掉；
-  2. 排成 A4 PDF（左中文、右英文）存进 英语/词句/打印/NNN.pdf，同名 .csv 是这一版印了哪些句子、几号是哪句；
-  3. 点「出并打印」就送打印机，送出去以后往 ~/temp/打印过的/ 存一份 英语词句_NNN.csv。
+  句子是事先写好的，在 英语/词句/NNN.csv（句号,步,中文,英文,词,注），这里不现出题，只做两件事：
+  1. 排成 A4 PDF（左中文、右英文）存进 英语/词句/打印/NNN.pdf，同名 .csv 是这一版印了哪些句子、几号是哪句；
+  2. 点「出并打印」就送打印机，送出去以后往 ~/temp/打印过的/ 存一份 英语词句_NNN.csv。
+  整课都印，背单词里标了「完全会」的词也印：练的是把短句往上接，不是认词。
   一个词四句：步 1、2、3 是同一句话越接越长（新接的那截写在〔〕里，印成下划线），「混」是换个场景，打散放在最后。
   每课顶上那一框（今天往上接什么）读 英语/词句/接法.csv。再出一次会盖掉上回的 PDF。
 `
@@ -57,55 +57,47 @@ func RegisterEn(mux *http.ServeMux, c Config) {
 	})
 }
 
-// enPick：这课要写的句子——去掉「完全会」的词；words 是还要练几个词，size 是这课一共几个词。
+// enPick：这课要写的句子和这课几个词。完全会的词也印：练的是往上接，不是认词。
 // 句子还没写到这课时 rows 是空的。
-func enPick(part int, kn map[string]bool) (rows []enRow, words, size int, err error) {
+func enPick(part int) (rows []enRow, size int, err error) {
 	cards, err := readCSV(lessonPath(part))
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, err
 	}
-	skip := map[string]bool{}
 	for _, c := range cards {
-		if c["英文"] == "" {
-			continue
-		}
-		size++
-		if kn[c["序号"]] {
-			skip[c["英文"]] = true
-		} else {
-			words++
+		if c["英文"] != "" {
+			size++
 		}
 	}
 	recs, err := readCSV(filepath.Join(enDir(), fmt.Sprintf("%03d.csv", part)))
 	if os.IsNotExist(err) {
-		return nil, words, size, nil
+		return nil, size, nil
 	}
 	if err != nil {
-		return nil, words, size, err
+		return nil, size, err
 	}
 	for _, r := range recs {
-		if r["英文"] == "" || skip[r["词"]] {
+		if r["英文"] == "" {
 			continue
 		}
 		rows = append(rows, enRow{Step: r["步"], Zh: r["中文"], En: r["英文"], Word: r["词"], Note: r["注"]})
 	}
-	return rows, words, size, nil
+	return rows, size, nil
 }
 
 type enLesson struct {
 	lessonInfo
-	Sents int `json:"sents"` // 去掉完全会的，还有几句；0＝句子还没写到这课，或者全会了
+	Sents int `json:"sents"` // 几句；0＝句子还没写到这课
 }
 
 func apiLessonsEn(w http.ResponseWriter, r *http.Request) {
 	files, _ := filepath.Glob(filepath.Join(enDir(), "按份拆分", "[0-9][0-9][0-9].csv"))
 	sort.Strings(files)
-	kn := knownIDs()
 	ls := []enLesson{}
 	next := 0
 	for _, f := range files {
 		part, _ := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".csv"))
-		rows, words, size, err := enPick(part, kn)
+		rows, size, err := enPick(part)
 		if err != nil {
 			continue
 		}
@@ -113,7 +105,7 @@ func apiLessonsEn(w http.ResponseWriter, r *http.Request) {
 		if _, err := os.Stat(filepath.Join(enPDFDir(), fmt.Sprintf("%03d.pdf", part))); err == nil {
 			done = 1
 		}
-		l := enLesson{lessonInfo{Part: part, Size: size, Targets: words, Done: done}, len(rows)}
+		l := enLesson{lessonInfo{Part: part, Size: size, Targets: size, Done: done}, len(rows)}
 		ls = append(ls, l)
 		if next == 0 && done == 0 && len(rows) > 0 {
 			next = part
@@ -160,7 +152,6 @@ func apiRunEn(w http.ResponseWriter, r *http.Request) {
 		part, words int
 		rows        []enRow
 	}
-	kn := knownIDs()
 	var plans []plan
 	seen := map[int]bool{}
 	for _, part := range req.Parts {
@@ -168,13 +159,9 @@ func apiRunEn(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[part] = true
-		rows, words, _, err := enPick(part, kn)
+		rows, words, err := enPick(part)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("第 %d 课读不了：%v", part, err), http.StatusBadRequest)
-			return
-		}
-		if words == 0 {
-			http.Error(w, fmt.Sprintf("第 %d 课的词都标成完全会了，没有要写的", part), http.StatusBadRequest)
 			return
 		}
 		if len(rows) == 0 {

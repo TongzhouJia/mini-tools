@@ -158,3 +158,38 @@ func TestPageHasLangSwitch(t *testing.T) {
 		t.Fatal("index.html 里要正好有一行 const LANG = 'ja';")
 	}
 }
+
+// 卡片句：放在词表目录旁边，按序号归到词上；坏了的文件跳过，那课照旧只给中文词。
+func TestCardSents(t *testing.T) {
+	root := t.TempDir()
+	dir, cs := filepath.Join(root, "按份拆分"), filepath.Join(root, "卡片句")
+	os.MkdirAll(dir, 0o755)
+	os.MkdirAll(cs, 0o755)
+	w := func(p, body string) {
+		if err := os.WriteFile(p, []byte("\ufeff"+body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w(filepath.Join(dir, "001.csv"), "序号,份,英文,变化,中文,来源,类别,提示,区分\n"+
+		"e4,1,solve,,解决（问题）,4626,动词,,solve 是找到答案\ne11,1,personal,,私人的,4626,形容词,pe,\n")
+	w(filepath.Join(dir, "002.csv"), "序号,份,英文,变化,中文,来源,类别\ne21,2,online,,在网上,4626,副词\n")
+	w(filepath.Join(cs, "001.csv"), "序号,中文,英文,注\n"+
+		"e4,我们【解决】了问题。,We 【solved】 the problem.,\n"+
+		"e4,这题我【解】不出来。,\"I can't 【solve】 this one, sorry.\",整串记\n"+
+		"e11,我接了个【私人】电话。,I took a 【personal】 call.,\n")
+	w(filepath.Join(cs, "002.csv"), "序号,中文\ne21,少了两栏\n")
+	ws, _, err := loadWords(dir)
+	if err != nil || len(ws) != 3 {
+		t.Fatalf("要 3 个词，得到 %d 个（%v）", len(ws), err)
+	}
+	a, b, c := ws[0], ws[1], ws[2]
+	if len(a.Sents) != 2 || a.Sents[0].Say != "We solved the problem." || a.Sents[1].Note != "整串记" || a.Tell != "solve 是找到答案" || a.Hint != "" {
+		t.Fatalf("solve 读错了：%+v", a)
+	}
+	if len(b.Sents) != 1 || b.Hint != "pe" {
+		t.Fatalf("personal 读错了：%+v", b)
+	}
+	if len(c.Sents) != 0 || c.Zh != "在网上" {
+		t.Fatalf("第 2 课的卡片句坏了，该照旧只给中文词：%+v", c)
+	}
+}
