@@ -181,6 +181,22 @@ func TestEnglishStream(t *testing.T) {
 	if L.Words[0].No != 2 || L.Words[1].No != 4 {
 		t.Fatalf("排第几不对：%+v", L.Words)
 	}
+	// 跳到第 4 个：从它往后，前面没过的接在后面
+	rec = httptest.NewRecorder()
+	s.handleFrom(rec, httptest.NewRequest("POST", "/api/from", strings.NewReader(`{"no":4}`)))
+	if rec.Code != 200 || s.from != 4 {
+		t.Fatalf("跳不过去：%d %s", rec.Code, rec.Body)
+	}
+	words, _ := s.words()
+	if u := s.unseen(words, 9); len(u) != 2 || u[0].ID != "e22" || u[1].ID != "e4" {
+		t.Fatalf("跳到第 4 个，该先给 e22 再给 e4：%+v", u)
+	}
+	rec = httptest.NewRecorder()
+	s.handleFrom(rec, httptest.NewRequest("POST", "/api/from", strings.NewReader(`{"no":5}`)))
+	if rec.Code != 400 || s.from != 4 {
+		t.Fatalf("一共 4 个词，填 5 该报错：%d", rec.Code)
+	}
+	s.from = 0
 	var H struct {
 		TodayWords int
 		Next       struct{ No int }

@@ -104,6 +104,7 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
   没有，或者念不出来，算不会。所以中文要把常见的意思都列上，不写长得像的词。会不会用交给纸上的句子。
   过新词不按课停：不会的攒够 20 个（页面里的 POOL）就停下来考两轮，也可以点「先学这几个」；
   首页「今天的新词够了」也按这 20 个算，不按 3 课算。
+  词按常用程度排，前面的最常用；想直接看后面的，改首页「从第几个接着」那个数，前面没过的留着，后面过完了再接上。
   首页下面那块是「写句子」：句子事先写好放在 英语/词句/NNN.csv，这里只排版、打印，不现出题。
   两份的首页右上角可以互相跳。
 
@@ -383,6 +384,7 @@ type server struct {
 	mu        sync.Mutex
 	state     map[string]*wordState
 	days      map[string]*dayStat
+	from      int        // 英语：从第几个词开始过，0＝从头（首页可以改）
 	last      *undoEntry // 只记最近一下改了状态的（第一遍、复习）；当天两轮和「再看一次」不改状态
 	ttsKey    string     // 谷歌语音合成的密钥；空的就不念
 }
@@ -392,6 +394,7 @@ func (s *server) statePath() string { return filepath.Join(s.data, "state.json")
 type stateFile struct {
 	Words map[string]*wordState `json:"words"`
 	Days  map[string]*dayStat   `json:"days,omitempty"`
+	From  int                   `json:"from,omitempty"`
 }
 
 func (s *server) load() error {
@@ -413,11 +416,12 @@ func (s *server) load() error {
 	if f.Days != nil {
 		s.days = f.Days
 	}
+	s.from = f.From
 	return nil
 }
 
 func (s *server) save() error {
-	b, err := json.MarshalIndent(stateFile{Words: s.state, Days: s.days}, "", " ")
+	b, err := json.MarshalIndent(stateFile{Words: s.state, Days: s.days, From: s.from}, "", " ")
 	if err != nil {
 		return err
 	}
@@ -576,12 +580,7 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 	for _, wd := range words { // words 按课排好了，第一个还有没过的词的课就是下一课
 		if left[wd.Part] > 0 {
 			out.Next = &nextLesson{Part: wd.Part, Left: left[wd.Part], Size: size[wd.Part]}
-			for _, w := range words {
-				if s.state[w.ID] == nil {
-					out.Next.No = w.No
-					break
-				}
-			}
+			out.Next.No = s.unseen(words, 1)[0].No
 			break
 		}
 	}
@@ -615,6 +614,49 @@ func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// unseen：没过过的词，最多 n 个。从 s.from 那个往后数，后面的没了再接上前面跳过去的。
+func (s *server) unseen(words []word, n int) []word {
+	var after, before []word
+	for _, w := range words {
+		if s.state[w.ID] != nil {
+			continue
+		}
+		if w.No >= s.from {
+			after = append(after, w)
+		} else {
+			before = append(before, w)
+		}
+	}
+	after = append(after, before...)
+	return after[:min(n, len(after))]
+}
+
+// POST /api/from {no}：从第几个词开始过。
+func (s *server) handleFrom(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		No int `json:"no"`
+	}
+	if err := readBody(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	words, _ := s.words()
+	if in.No < 1 || in.No > len(words) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("一共 %d 个词，填 1～%d", len(words), len(words)))
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.from
+	s.from = in.No
+	if err := s.save(); err != nil {
+		s.from = old
+		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
+		return
+	}
+	writeJSON(w, map[string]int{"from": s.from})
+}
+
 func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 	words, _ := s.words()
 	s.mu.Lock()
@@ -632,11 +674,7 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 		Words []word `json:"words"`
 	}{Words: []word{}}
 	if *lang == "en" { // 英语不按课停：没过的词按顺序给一长串，页面攒够生词自己停
-		for _, wd := range words {
-			if s.state[wd.ID] == nil && len(out.Words) < 300 {
-				out.Words = append(out.Words, wd)
-			}
-		}
+		out.Words = append(out.Words, s.unseen(words, 300)...)
 		out.Part, out.Size = part, len(out.Words)
 		writeJSON(w, out)
 		return
@@ -1122,6 +1160,7 @@ func main() {
 	mux.HandleFunc("/api/home", s.handleHome)
 	mux.HandleFunc("/api/review", s.handleReview)
 	mux.HandleFunc("/api/lesson", s.handleLesson)
+	mux.HandleFunc("/api/from", s.handleFrom)
 	mux.HandleFunc("/api/mark", s.handleMark)
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/undo", s.handleUndo)

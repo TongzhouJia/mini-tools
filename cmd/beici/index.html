@@ -118,6 +118,9 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .ja:hover{color:#5a3f33}
 .kana{font-size:clamp(20px,2.6vw,30px);color:var(--sub);font-weight:600}
 /* 英语：看英文想中文，上面的大字是英文 */
+.lesson-name input{font:inherit;color:inherit;width:4.1ch;text-align:center;border:0;border-bottom:3px dashed #e9c7ae;background:none;outline:none;padding:0;appearance:textfield;-moz-appearance:textfield}
+.lesson-name input::-webkit-inner-spin-button{display:none}
+.lesson-name input:focus{border-bottom:3px solid var(--teal2)}
 .zh.word{font-size:clamp(44px,7.4vw,88px);line-height:1.15;color:#2c2320}
 .ja.mean{font-size:clamp(28px,4vw,48px);line-height:1.35;cursor:default}
 .replay{font-size:13px;color:#c4ae9e;font-weight:600}
@@ -465,10 +468,10 @@ async function loadHome(){
   $('#startLesson').classList.toggle('soft', busy || enough);
   $('#lessonKey').hidden = busy || enough;
   if (EN){
-    if (H.next) $('#nextName').textContent = '从第 ' + H.next.no + ' 个接着';
+    if (H.next) $('#nextName').innerHTML = '从第 <input id="fromNo" type="number" min="1" max="' + H.total + '" value="' + H.next.no + '" title="想看后面的，改这个数"> 个接着';
     $('#nextN').hidden = true;
     $('#lessonHint').textContent = busy ? '先把左边的复习做完，再过新的' : enough ? '今天的新词够了，接着去写句子吧' :
-      '不会的攒够 ' + POOL + ' 个就停下来学';
+      '词按常用程度排，前面的最常用；想看后面的，改上面那个数';
     $('#lessonBtnText').textContent = enough ? '还想学就再攒 ' + POOL + ' 个' : '过新词';
     $('#todayN').hidden = !H.todayWords;
     $('#todayN').textContent = '今天新学 ' + H.todayWords + ' 个';
@@ -538,7 +541,7 @@ function render(){
   const step = c.kind === 'relearn' ? 'relearn' : S.phase;
   const pooling = EN && S.phase === 'look';   // 英语过新词：进度看攒了几个不会的，不看过了几张
   $('#title').textContent = S.mode === 'review' ? '今天的复习' : EN ? (pooling ? '过新词' : '刚攒的不会的') : '第 ' + S.part + ' 课';
-  $('#prog').textContent = pooling ? '不会的 ' + S.learn.length + ' / ' + POOL : (S.idx + 1) + ' / ' + S.queue.length;
+  $('#prog').textContent = pooling ? '过了 ' + (S.st.known + S.learn.length) + ' 个 · 不会的 ' + S.learn.length + ' / ' + POOL : (S.idx + 1) + ' / ' + S.queue.length;
   $('#fill').style.width = (pooling ? S.learn.length / POOL : S.idx / S.queue.length) * 100 + '%';
   $('#tip').textContent = TIPS[step];
   const rb = $('#ribbon'); rb.textContent = RIBBON[step][0]; rb.className = 'ribbon ' + RIBBON[step][1];
@@ -712,6 +715,11 @@ async function summary(){
 
 // ---------- 按钮和键盘 ----------
 
+$('#home').addEventListener('change', async e => {
+  if (e.target.id !== 'fromNo') return;
+  try { await api('/api/from', {no: +e.target.value}); } catch(err){ toast(err.message, 'bad'); }
+  loadHome();
+});
 $('#startReview').onclick = startReview;
 $('#startLesson').onclick = startLesson;
 $('#reveal').onclick = reveal;
@@ -728,6 +736,7 @@ document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown',
 
 document.addEventListener('keydown', e => {
   if (e.repeat || e.altKey) return;
+  if (e.target.id === 'fromNo'){ if (e.code === 'Enter' || e.code === 'NumpadEnter') e.target.blur(); return; }   // 改「从第几个接着」
   if (e.target.closest && e.target.closest('#ciju')) return;   // 在词句加量那块里打字，别触发背单词的按键
   const k = e.code;
   if (e.ctrlKey || e.metaKey){
