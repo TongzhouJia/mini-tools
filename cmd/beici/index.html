@@ -354,9 +354,9 @@ const TIPS = {
   relearn:'刚才没想起来的，再看一次，这次不挪格子。'
 };
 if (EN) Object.assign(TIPS, {
-  look:'先自己念一遍，再翻开。第一个冒出来的意思，中文里有它＝会；没有，或者念不出来＝不会。带出来的别的词一律不管。',
-  round1:'刚攒下的不会的。先念一遍，第一个冒出来的意思，翻开中文里有它＝想起来了。',
-  review:'先念一遍，第一个冒出来的意思，翻开中文里有它＝想起来了，往后挪一格；没有就回到明天。'
+  look:'第一个冒出来的意思，翻开中文里有它＝会，没有＝不会。带出来的别的词一律不管。',
+  round1:'刚攒下的不会的。第一个冒出来的意思，翻开中文里有它＝想起来了。',
+  review:'第一个冒出来的意思，翻开中文里有它＝想起来了，往后挪一格；没有就回到明天。'
 });
 const RIBBON = {look:['第一遍 · 挑出完全会的','r-first'], round1:['第 1 轮 · 共 2 轮',''], round2:['第 2 轮 · 共 2 轮',''],
   review:['复习','r-review'], relearn:['再看一次','r-again']};
@@ -432,10 +432,11 @@ async function speak(c){
   if (!c || !c.w.say) return;
   try {
     const url = await loadAudio(c.w.say);
-    if (!S || S.queue[S.idx] !== c || !S.revealed) return;   // 等读音的时候已经翻到下一张了
+    if (!S || S.queue[S.idx] !== c || !(EN || S.revealed)) return;   // 等读音的时候已经翻到下一张了
     player.pause(); player.src = url; player.currentTime = 0;
     await player.play();
   } catch(e){
+    if (e.name === 'AbortError') return;   // 没念完就翻到下一张了，不算毛病
     if (!audioWarned){ audioWarned = true; toast('读音放不了：' + e.message, 'bad'); }
   }
 }
@@ -577,7 +578,7 @@ function render(){
   $('#enough').hidden = !(pooling && S.learn.length >= 5);   // 太少了两轮挨得太近，考不出什么
   $('#enough').textContent = '先学这 ' + S.learn.length + ' 个';
   $('#undo').hidden = !S.undo;
-  if (!S.revealed) prefetch();
+  if (!S.revealed){ prefetch(); if (EN) speak(c); }   // 英语一出来就念：答案是中文，念了也不露底
 }
 
 function reveal(){
@@ -586,7 +587,7 @@ function reveal(){
   if (S.revealed) return;
   S.revealed = true; S.revealedAt = performance.now();
   render();
-  speak(S.queue[S.idx]);
+  if (!EN) speak(S.queue[S.idx]);
 }
 
 function setBusy(b){ for (const id of ['#neg', '#pos', '#reveal']) $(id).disabled = b; }
@@ -752,7 +753,7 @@ $('#undo').onclick = undo;
 $('#sumUndo').onclick = undo;
 $('#quit').onclick = quit;
 $('#sumHome').onclick = quit;
-$(EN ? '#zh' : '#ja').onclick = () => { if (S && S.revealed) speak(S.queue[S.idx]); };
+$(EN ? '#zh' : '#ja').onclick = () => { if (S && (EN || S.revealed)) speak(S.queue[S.idx]); };
 // 鼠标点完按钮别让它留着焦点，不然接着按空格/回车会把那个按钮再点一次
 document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
@@ -784,7 +785,7 @@ document.addEventListener('keydown', e => {
     answer(isEnter);                                   // 翻开了：空格＝左边，回车＝右边
     return;
   }
-  if (k === 'KeyR'){ e.preventDefault(); if (S.revealed) speak(S.queue[S.idx]); return; }  // 没翻开时不念，免得听出答案
+  if (k === 'KeyR'){ e.preventDefault(); if (EN || S.revealed) speak(S.queue[S.idx]); return; }  // 日语没翻开时不念，免得听出答案
   if (k === 'KeyZ'){ e.preventDefault(); undo(); return; }
   if (k === 'Escape'){ quit(); }
 });
