@@ -100,10 +100,10 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
 英语那份（beici -lang en，单元 beici-en.service，:8098）：
   排法、按键、记录跟日语一样，换的是：词表 ~/Documents/我太想进步了🥺/英语/词句/按份拆分（表头 英文、变化 顶替 日文、假名，
   变化＝不规则动词的过去式这些，只显示不念）、进度 ~/.local/share/beici-en、声音 en-US-Chirp3-HD-Achernar。
-  方向反过来：看英文（自动念）想中文。卡片只管认生词，会不会用交给纸上的句子，所以大概认识就算认识。
-  过新词不按课停：认识的按一下回车就过、以后不再出现；不认识的按空格看意思，攒够 20 个（页面里的 POOL）就停下来考两轮，
-  也可以点「先学这几个」。首页「今天的生词够了」也按这 20 个算，不按 3 课算。
-  词表里「区分」是翻开后显示的一句：跟长得像、意思近的词怎么分。
+  方向反过来：看英文想中文，翻开才念。会不会只有一条规矩：先自己念一遍，第一个冒出来的意思，翻开中文里有它就算会；
+  没有，或者念不出来，算不会。所以中文要把常见的意思都列上，不写长得像的词。会不会用交给纸上的句子。
+  过新词不按课停：不会的攒够 20 个（页面里的 POOL）就停下来考两轮，也可以点「先学这几个」；
+  首页「今天的新词够了」也按这 20 个算，不按 3 课算。
   首页下面那块是「写句子」：句子事先写好放在 英语/词句/NNN.csv，这里只排版、打印，不现出题。
   两份的首页右上角可以互相跳。
 
@@ -246,9 +246,8 @@ type word struct {
 	Kana string `json:"kana,omitempty"`
 	Zh   string `json:"zh"`
 	Cat  string `json:"cat,omitempty"`
-	Say  string `json:"say,omitempty"`  // 念哪几个字
-	Tell string `json:"tell,omitempty"` // 英语：翻开后的一句，跟长得像、意思近的词怎么分
-	No   int    `json:"no"`             // 整张词表里排第几个，从 1 数
+	Say  string `json:"say,omitempty"` // 念哪几个字
+	No   int    `json:"no"`            // 整张词表里排第几个，从 1 数
 	row  int
 }
 
@@ -364,7 +363,7 @@ func loadFile(path string) ([]word, int, error) {
 		if english {
 			say = strings.ReplaceAll(ja, "/", ", ")
 		}
-		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say, Tell: get(rec, "区分"), row: i})
+		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say, row: i})
 	}
 	return out, skipped, nil
 }

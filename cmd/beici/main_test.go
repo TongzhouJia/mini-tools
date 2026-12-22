@@ -166,9 +166,9 @@ func TestEnglishStream(t *testing.T) {
 	defer func(l, d string) { *lang, *fakeDay = l, d }(*lang, *fakeDay)
 	*lang, *fakeDay = "en", "2026-12-22"
 	dir := t.TempDir()
-	head := "序号,份,英文,变化,中文,来源,类别,区分\n"
-	os.WriteFile(filepath.Join(dir, "001.csv"), []byte(head+"e1,1,point,,意义,4626,名词,\ne4,1,solve,,解决,4626,动词,solve 是找到答案\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "002.csv"), []byte(head+"e21,2,online,,在网上,4626,副词,\ne22,2,ancient,,古老的,4626,形容词,\n"), 0o644)
+	head := "序号,份,英文,变化,中文,来源\n"
+	os.WriteFile(filepath.Join(dir, "001.csv"), []byte(head+"e1,1,point,,意义,4626\ne4,1,solve,,解决,4626\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "002.csv"), []byte(head+"e21,2,online,,在网上,4626\ne22,2,ancient,,古老的,4626\n"), 0o644)
 	learn := startLearning("2026-12-22")
 	s := &server{dir: dir, data: t.TempDir(), days: map[string]*dayStat{},
 		state: map[string]*wordState{"e1": {Status: stKnown, First: "2026-12-22"}, "e21": &learn}}
@@ -178,8 +178,8 @@ func TestEnglishStream(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &L); err != nil || len(L.Words) != 2 || L.Words[0].ID != "e4" || L.Words[1].ID != "e22" {
 		t.Fatalf("该跨课给 e4、e22：%s（%v）", rec.Body, err)
 	}
-	if L.Words[0].No != 2 || L.Words[1].No != 4 || L.Words[0].Tell != "solve 是找到答案" {
-		t.Fatalf("排第几、区分不对：%+v", L.Words)
+	if L.Words[0].No != 2 || L.Words[1].No != 4 {
+		t.Fatalf("排第几不对：%+v", L.Words)
 	}
 	var H struct {
 		TodayWords int
