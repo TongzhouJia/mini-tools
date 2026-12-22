@@ -1,4 +1,5 @@
-// beici: 背单词——一课一课过「按份拆分」里的日语词，按「想起来往后挪一格、没想起来明天再来」排哪天复习。
+// beici: 背单词——一课一课过「按份拆分」里的词，按「想起来往后挪一格、没想起来明天再来」排哪天复习。
+// 日语、英语各起一份（-lang），进度分开记。
 package main
 
 import (
@@ -54,7 +55,7 @@ func loadMasu(b []byte) map[string]masuForm {
 	return m
 }
 
-const help = `beici —— 背单词（默认 :8097）
+const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :8098）
 
 干什么：
   把「日语/词句/按份拆分」里的词一课一课拿来背，哪天复习哪个词它自己排，你只管说「想起来了／没想起来」。
@@ -96,13 +97,21 @@ const help = `beici —— 背单词（默认 :8097）
     记录/日期.csv    每点一下记一行：时间、序号、课、日文、中文、哪一步、结果、之前、之后、下回哪天。
     audio/           念日语的 mp3，一个读音一个。
 
+英语那份（beici -lang en，单元 beici-en.service，:8098）：
+  排法、按键、记录跟日语一样，换的是：词表 ~/Documents/我太想进步了🥺/英语/词句/按份拆分（表头 英文、变化 顶替 日文、假名，
+  变化＝不规则动词的过去式这些，只显示不念）、进度 ~/.local/share/beici-en、声音 en-US-Chirp3-HD-Achernar。
+  首页下面那块是「写句子」：句子事先写好放在 英语/词句/NNN.csv，这里只挑、排版、打印，不现出题。
+  两份的首页右上角可以互相跳。
+
 用法：
-  beici                 起服务（平时归 systemd 用户单元 beici.service 管，开机自起）
-  浏览器开 http://localhost:8097/
+  beici                 起日语那份（平时归 systemd 用户单元 beici.service 管，开机自起）
+  beici -lang en        起英语那份（beici-en.service）
+  浏览器开 http://localhost:8097/ 或 http://localhost:8098/
   -today 2026-12-20     假装今天是这天（测试用）
 `
 
 var (
+	lang    = flag.String("lang", "ja", "背哪门：ja 日语；en 英语（端口、词表、进度、声音没另写的都换成英语那份）")
 	port    = flag.Int("port", 8097, "端口")
 	wordDir = flag.String("dir", "~/Documents/我太想进步了🥺/日语/词句/按份拆分", "词表目录（NNN.csv）")
 	dataDir = flag.String("data", "~/.local/share/beici", "进度、记录、读音存这儿")
@@ -111,6 +120,31 @@ var (
 	envFile = flag.String("env", "~/go-projects/mini-tools/.env", "谷歌语音合成的密钥文件（GOOGLE_TTS_API_KEY=…）")
 	warm    = flag.Bool("warm", true, "起服务后在后台把所有词的读音合好")
 )
+
+// applyLang：-lang en 时把没另写的开关换成英语那份的默认值。
+func applyLang() error {
+	if *lang == "ja" {
+		return nil
+	}
+	if *lang != "en" {
+		return fmt.Errorf("-lang 只有 ja 和 en，没有 %s", *lang)
+	}
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	for name, v := range map[string]string{
+		"port":  "8098",
+		"dir":   "~/Documents/我太想进步了🥺/英语/词句/按份拆分",
+		"data":  "~/.local/share/beici-en",
+		"voice": "en-US-Chirp3-HD-Achernar",
+	} {
+		if !set[name] {
+			if err := flag.Set(name, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // ---------- 排日子 ----------
 
@@ -271,7 +305,12 @@ func loadFile(path string) ([]word, int, error) {
 	for i, h := range recs[0] {
 		col[strings.TrimSpace(h)] = i
 	}
-	for _, need := range []string{"序号", "日文", "中文"} {
+	ansCol, sideCol := "日文", "假名"
+	_, english := col["英文"]
+	if english { // 英语词表：英文、变化（不规则动词的过去式、英式拼法，只显示不念）
+		ansCol, sideCol = "英文", "变化"
+	}
+	for _, need := range []string{"序号", ansCol, "中文"} {
 		if _, ok := col[need]; !ok {
 			return nil, 0, fmt.Errorf("表头缺「%s」", need)
 		}
@@ -292,7 +331,7 @@ func loadFile(path string) ([]word, int, error) {
 	var out []word
 	skipped := 0
 	for i, rec := range recs[1:] {
-		id, ja := get(rec, "序号"), get(rec, "日文")
+		id, ja := get(rec, "序号"), get(rec, ansCol)
 		if id == "" || ja == "" {
 			continue
 		}
@@ -305,15 +344,18 @@ func loadFile(path string) ([]word, int, error) {
 		if err != nil || part == 0 {
 			part = filePart
 		}
-		kana := get(rec, "假名")
+		kana := get(rec, sideCol)
 		if m, ok := masuForms[id]; ok && m.orig == ja {
 			ja, kana = m.ja, m.kana
 		}
 		if kana == ja {
 			kana = ""
 		}
-		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"),
-			Say: speechText(ja, kana), row: i})
+		say := speechText(ja, kana)
+		if english {
+			say = strings.ReplaceAll(ja, "/", ", ")
+		}
+		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say, row: i})
 	}
 	return out, skipped, nil
 }
@@ -403,7 +445,13 @@ func (s *server) find(id string) (word, bool) {
 	return word{}, false
 }
 
-var logHeader = []string{"时间", "序号", "课", "日文", "中文", "哪一步", "结果", "之前", "之后", "下回哪天"}
+func logHeader() []string {
+	ans := "日文"
+	if *lang == "en" {
+		ans = "英文"
+	}
+	return []string{"时间", "序号", "课", ans, "中文", "哪一步", "结果", "之前", "之后", "下回哪天"}
+}
 
 func (s *server) logLine(w word, step, result string, before, after *wordState) {
 	dir := filepath.Join(s.data, "记录")
@@ -425,7 +473,7 @@ func (s *server) logLine(w word, step, result string, before, after *wordState) 
 	}
 	cw := csv.NewWriter(f)
 	if isNew {
-		cw.Write(logHeader)
+		cw.Write(logHeader())
 	}
 	due := ""
 	if after != nil {
@@ -752,7 +800,15 @@ func (s *server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// ---------- 念日语：谷歌语音合成，一个读音合一次、存成 mp3 ----------
+// ---------- 念：谷歌语音合成，一个读音合一次、存成 mp3 ----------
+
+// voiceLang：声音名字开头就是语言（ja-JP-Chirp3-… → ja-JP）。
+func voiceLang(v string) string {
+	if p := strings.SplitN(v, "-", 3); len(p) == 3 {
+		return p[0] + "-" + p[1]
+	}
+	return "ja-JP"
+}
 
 func (s *server) audioPath(text string) string {
 	h := sha1.Sum([]byte(*voice + "|" + text)) // 换了声音就是另一份
@@ -781,7 +837,7 @@ func (s *server) synth(ctx context.Context, text string) (string, error) {
 	}
 	body, _ := json.Marshal(map[string]any{
 		"input":       map[string]string{"text": text},
-		"voice":       map[string]string{"languageCode": "ja-JP", "name": *voice},
+		"voice":       map[string]string{"languageCode": voiceLang(*voice), "name": *voice},
 		"audioConfig": map[string]string{"audioEncoding": "MP3"},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
@@ -999,7 +1055,10 @@ func expand(p string) string {
 }
 
 func main() {
-	flag.Usage = func() { fmt.Fprint(os.Stderr, help, "\n", ciju.Help, "\n开关：\n"); flag.PrintDefaults() }
+	flag.Usage = func() {
+		fmt.Fprint(os.Stderr, help, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		flag.PrintDefaults()
+	}
 	for _, a := range os.Args[1:] {
 		if a == "help" {
 			flag.Usage()
@@ -1007,6 +1066,9 @@ func main() {
 		}
 	}
 	flag.Parse()
+	if err := applyLang(); err != nil {
+		log.Fatal(err)
+	}
 	if *fakeDay != "" {
 		if _, err := time.Parse("2006-01-02", *fakeDay); err != nil {
 			log.Fatalf("-today 要写成 2026-12-20 这样：%v", err)
@@ -1035,11 +1097,18 @@ func main() {
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/undo", s.handleUndo)
 	mux.HandleFunc("/api/audio", s.handleAudio)
-	// 词句加量（原来的 :8098）：日语目录＝按份拆分往上两层；「完全会」直接读背单词自己的进度文件
+	// 词句加量／写句子：日语（英语）目录＝按份拆分往上两层；「完全会」直接读背单词自己的进度文件
 	cc := ciju.Defaults()
 	cc.Dir = filepath.Dir(filepath.Dir(s.dir))
 	cc.Beici = s.statePath()
-	ciju.Register(mux, cc)
+	page := indexHTML
+	if *lang == "en" {
+		cc.Data = filepath.Join(s.data, "work")
+		ciju.RegisterEn(mux, cc)
+		page = bytes.Replace(page, []byte("const LANG = 'ja';"), []byte("const LANG = 'en';"), 1)
+	} else {
+		ciju.Register(mux, cc)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -1047,7 +1116,7 @@ func main() {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(indexHTML)
+		w.Write(page)
 	})
 	log.Fatal(http.ListenAndServe(fmt.Sprintf("0.0.0.0:%d", *port), logged(mux)))
 }

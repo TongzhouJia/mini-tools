@@ -20,6 +20,7 @@ html,body{margin:0}
 body{min-height:100vh;color:var(--ink);
   font-family:"Ubuntu Sans","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   background:linear-gradient(160deg,var(--bg1) 0%,var(--bg2) 100%) fixed}
+[lang=en]{font-family:"Ubuntu Sans","Noto Sans",system-ui,sans-serif}
 [lang=ja]{font-family:"Noto Sans CJK JP","Noto Sans JP","Hiragino Sans","Yu Gothic",sans-serif}
 [hidden]{display:none !important}
 button{font:inherit}
@@ -29,6 +30,9 @@ button{font:inherit}
 .top{display:flex;align-items:baseline;justify-content:space-between;margin:4px 4px 0}
 h1{margin:0;font-size:34px;letter-spacing:3px}
 .date{color:var(--sub);font-size:16px}
+.langs{display:flex;gap:4px;margin:0 auto 0 22px;background:rgba(255,255,255,.7);border-radius:999px;padding:4px;align-self:center}
+.langs a{font-size:15px;font-weight:800;color:var(--sub);text-decoration:none;border-radius:999px;padding:6px 16px}
+.langs a.on{color:#fff;background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .card{background:#fff;border-radius:26px;padding:26px 28px;box-shadow:0 12px 32px rgba(150,90,50,.10)}
 .label{color:var(--sub);font-size:15px;font-weight:700;letter-spacing:.5px}
 .home-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:22px}
@@ -98,6 +102,8 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .c-kanji{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .c-wago{background:linear-gradient(135deg,var(--coral1),var(--coral2))}
 .c-kata{background:linear-gradient(135deg,var(--teal1),var(--teal2))}
+.c-adv{background:linear-gradient(135deg,var(--amber1),var(--amber2))}
+.c-phr{background:linear-gradient(135deg,var(--green1),var(--green2))}
 .ribbon{font-size:14.5px;font-weight:800;color:#fff;border-radius:999px;padding:7px 16px;background:linear-gradient(135deg,var(--teal1),var(--teal2));white-space:nowrap}
 .ribbon.r-first{background:linear-gradient(135deg,var(--purple1),var(--purple2))}
 .ribbon.r-review{background:linear-gradient(135deg,var(--coral1),var(--coral2))}
@@ -203,7 +209,7 @@ a.pdf:hover{text-decoration:underline}
 <div class="wrap">
 
 <section id="home">
-  <div class="top"><h1>背单词</h1><span class="date" id="today"></span></div>
+  <div class="top"><h1>背单词</h1><nav class="langs" id="langs"></nav><span class="date" id="today"></span></div>
 
   <div class="home-grid">
     <div class="card">
@@ -237,12 +243,12 @@ a.pdf:hover{text-decoration:underline}
 
   <div class="card ciju" id="ciju">
     <div class="ciju-head">
-      <div class="label">词句加量</div>
-      <div class="ciju-sub">勾几课（带绿点的是出过的）、填每课几句，Gemini 照每课的词出中译日句子，排好版存成 PDF。勾几课就同时出几课，一课 100 句大约 5～8 分钟。</div>
+      <div class="label" id="cijuName">词句加量</div>
+      <div class="ciju-sub" id="cijuSub">勾几课（带绿点的是出过的）、填每课几句，Gemini 照每课的词出中译日句子，排好版存成 PDF。勾几课就同时出几课，一课 100 句大约 5～8 分钟。</div>
     </div>
     <div class="parts" id="parts"></div>
     <div class="ciju-row">
-      <label>每课几句 <input id="cijuCount" type="number" min="1" max="300" value="100"></label>
+      <label id="cijuCountBox">每课几句 <input id="cijuCount" type="number" min="1" max="300" value="100"></label>
       <button class="btn teal" id="cijuMake">出题</button>
       <button class="btn coral" id="cijuPrint">出题并打印</button>
     </div>
@@ -319,13 +325,16 @@ a.pdf:hover{text-decoration:underline}
 <div class="toast" id="toast"></div>
 
 <script>
+const LANG = 'ja';                       // 英语那份（beici -lang en）由服务端换成 'en'
+const EN = LANG === 'en', TONGUE = EN ? '英文' : '日语';
 const $ = s => document.querySelector(s);
 const LEVELS = ['明天','隔2天','隔4天','隔8天','隔16天'];
 const LV_COLORS = ['#ff6f7d','#ffa63d','#16b8c4','#2bbf75','#4f8df5'];
-const CAT_CLASS = {'汉字词':'c-kanji','和语':'c-wago','片假名':'c-kata'};
+const CAT_CLASS = {'汉字词':'c-kanji','和语':'c-wago','片假名':'c-kata',
+  '名词':'c-kanji','动词':'c-wago','形容词':'c-kata','副词':'c-adv','短语':'c-phr','介词':'c-adv','连词':'c-adv','代词':'c-adv','数词':'c-adv'};
 const TIPS = {
   look:'第一遍：张嘴就来、一点不犹豫的，才算完全会（以后不再出现）；其余都点要学，听一遍、跟着念一遍。',
-  round1:'看中文说日语，再翻开对。几秒内说对＝想起来了；拿不准就算没想起来，明天还考。',
+  round1:'看中文说' + TONGUE + '，再翻开对。几秒内说对＝想起来了；拿不准就算没想起来，明天还考。',
   round2:'顺序打乱了，再来一遍。',
   review:'几秒内说对＝想起来了，往后挪一格；拿不准就算没想起来，回到明天（多看一眼不吃亏）。',
   relearn:'刚才没想起来的，再看一次，这次不挪格子。'
@@ -630,8 +639,8 @@ function quit(){ player.pause(); S = null; show('home'); loadHome(); }
 function cell(n, label, cls){ return '<div class="sum-cell ' + cls + '"><b>' + n + '</b><span>' + label + '</span></div>'; }
 
 function chip(w){
-  return '<div class="chip"><span class="cj" lang="ja">' + esc(w.ja) + '</span>' +
-    (w.kana ? '<span class="ck" lang="ja">' + esc(w.kana) + '</span>' : '') +
+  return '<div class="chip"><span class="cj" lang="' + LANG + '">' + esc(w.ja) + '</span>' +
+    (w.kana ? '<span class="ck" lang="' + LANG + '">' + esc(w.kana) + '</span>' : '') +
     '<span class="cz">' + esc(w.zh) + '</span></div>';
 }
 
@@ -716,6 +725,20 @@ document.addEventListener('keydown', e => {
 });
 
 
+// ---------- 日语、英语两份互相跳；英语那份换几处字 ----------
+$('#langs').innerHTML = [['ja', 8097, '日语'], ['en', 8098, '英语']].map(([l, port, name]) =>
+  `<a class="${l === LANG ? 'on' : ''}" href="${location.protocol}//${location.hostname}:${port}/">${name}</a>`).join('');
+$('#langs').addEventListener('mousedown', e => e.preventDefault());
+if (EN){
+  document.title = '背英语单词';
+  $('#ja').lang = $('#kana').lang = 'en';
+  $('#cijuName').textContent = '写句子';
+  $('#cijuSub').textContent = '勾几课（带绿点的是出过的），把那几课的中译英句子排成 PDF。一个词四句，前三句从短到长，最后一句换个场景。';
+  $('#cijuCountBox').remove();
+  $('#cijuMake').textContent = '出 PDF';
+  $('#cijuPrint').textContent = '出并打印';
+}
+
 // ---------- 词句加量（原来的 :8098，12-16 并进来）：勾几课、每课几句，出题／出题并打印 ----------
 const C = {lessons: [], sel: new Set(), outs: [], all: false, timer: null};
 
@@ -731,9 +754,12 @@ async function cijuLoad(first){
 function cijuParts(){
   $('#parts').innerHTML = C.lessons.map(l => {
     const on = C.sel.has(l.part);
-    const tip = l.targets ? `第 ${l.part} 课：要练 ${l.targets} 个词${l.done ? `，出过 ${l.done} 回` : ''}` : `第 ${l.part} 课的词都标成完全会了`;
-    return `<label class="part${on ? ' on' : ''}${l.done ? ' made' : ''}${l.targets ? '' : ' off'}" title="${tip}">` +
-      `<input type="checkbox" value="${l.part}"${on ? ' checked' : ''}${l.targets ? '' : ' disabled'}>${l.part}</label>`;
+    const ok = EN ? l.sents > 0 : l.targets > 0;
+    const tip = !l.targets ? `第 ${l.part} 课的词都标成完全会了` : !ok ? `第 ${l.part} 课的句子还没写到` :
+      EN ? `第 ${l.part} 课：要练 ${l.targets} 个词、${l.sents} 句${l.done ? '，出过了' : ''}` :
+      `第 ${l.part} 课：要练 ${l.targets} 个词${l.done ? `，出过 ${l.done} 回` : ''}`;
+    return `<label class="part${on ? ' on' : ''}${l.done ? ' made' : ''}${ok ? '' : ' off'}" title="${tip}">` +
+      `<input type="checkbox" value="${l.part}"${on ? ' checked' : ''}${ok ? '' : ' disabled'}>${l.part}</label>`;
   }).join('');
 }
 
@@ -741,9 +767,13 @@ function cijuHint(msg){
   const h = $('#cijuHint');
   h.classList.toggle('bad', !!msg);
   if (msg){ h.textContent = msg; return; }
-  const n = +$('#cijuCount').value || 0;
+  const n = EN ? 0 : +$('#cijuCount').value || 0;
   const ls = C.lessons.filter(l => C.sel.has(l.part)).sort((a, b) => a.part - b.part);
   if (!ls.length){ h.textContent = '先勾一课。'; return; }
+  if (EN){
+    h.textContent = ls.map(l => `第 ${l.part} 课要练 ${l.targets} 个词、${l.sents} 句`).join('；') + '。先把这课的词背过一遍再出，完全会的词就不印了。';
+    return;
+  }
   const per = ls.map(l => {
     const lo = Math.floor(n / l.targets), hi = Math.ceil(n / l.targets);
     return `第 ${l.part} 课要练 ${l.targets} 个词（每个词 ${lo === hi ? lo : lo + '～' + hi} 句）`;
@@ -771,7 +801,7 @@ async function cijuJobs(){
   box.innerHTML = '<div class="label">正在出 · 刚出完</div>' + js.map(j => {
     const t = j.state === 'running' ? '已经 ' + dur(now - j.started) : '用了 ' + dur(j.finished - j.started);
     return `<div class="job ${j.state}"><span class="jdot"></span><div>` +
-      `<div class="jt">第 ${j.part} 课 · ${j.count} 句 · ${j.print ? '' : '只出题 · '}${esc(j.stage)}</div>` +
+      `<div class="jt">第 ${j.part} 课 · ${j.count} 句 · ${j.print || EN ? '' : '只出题 · '}${esc(j.stage)}</div>` +
       `<div class="jm">${esc(j.msg || '')}　${t}</div></div>` +
       (j.pdf ? `<a class="pdf" href="/ciju/pdf/${j.pdf}" target="_blank">打开 PDF</a>` : '') + '</div>';
   }).join('');
@@ -788,7 +818,7 @@ async function cijuGo(print){
   btns.forEach(b => { b.disabled = true; });
   try {
     const r = await fetch('/api/ciju/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({parts, count: +$('#cijuCount').value, print})});
+      body: JSON.stringify(EN ? {parts, print} : {parts, count: +$('#cijuCount').value, print})});
     if (!r.ok){ cijuHint((await r.text()).trim()); return; }
     toast(`${parts.length} 课开始出了${print ? '，出完直接打印' : '，只出 PDF 不打印'}`);
     C.sel.clear(); cijuParts(); cijuHint();
@@ -808,7 +838,7 @@ $('#parts').addEventListener('change', e => {
   e.target.parentElement.classList.toggle('on', e.target.checked);
   cijuHint();
 });
-$('#cijuCount').addEventListener('input', () => cijuHint());
+if (!EN) $('#cijuCount').addEventListener('input', () => cijuHint());
 $('#cijuMake').onclick = () => cijuGo(false);
 $('#cijuPrint').onclick = () => cijuGo(true);
 $('#cijuOuts').addEventListener('click', e => { if (e.target.id === 'cijuMore'){ C.all = !C.all; cijuOuts(); } });

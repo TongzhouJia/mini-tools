@@ -122,3 +122,39 @@ func TestLoadFileUsesMasu(t *testing.T) {
 		t.Fatalf("本来就是ます形的不动：%+v", w)
 	}
 }
+
+// 英语词表：表头是 英文、变化；变化只显示不念。
+func TestLoadFileEnglish(t *testing.T) {
+	dir := t.TempDir()
+	csvText := "\ufeff序号,份,英文,变化,中文,来源,类别\n" +
+		"e9,1,feed,\"fed, fed\",喂（猫、孩子）,4626,动词\n" +
+		"e10,1,be supposed to,,（按规矩）应该……,4626,短语\n"
+	if err := os.WriteFile(filepath.Join(dir, "001.csv"), []byte(csvText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws, skipped, err := loadWords(dir)
+	if err != nil || skipped != 0 || len(ws) != 2 {
+		t.Fatalf("要 2 个词，得到 %d 个（跳过 %d，%v）", len(ws), skipped, err)
+	}
+	if w := ws[0]; w.Ja != "feed" || w.Kana != "fed, fed" || w.Say != "feed" || w.Part != 1 || w.Cat != "动词" {
+		t.Fatalf("feed 读错了：%+v", w)
+	}
+	if w := ws[1]; w.Say != "be supposed to" || w.Kana != "" {
+		t.Fatalf("be supposed to 读错了：%+v", w)
+	}
+}
+
+func TestVoiceLang(t *testing.T) {
+	for v, want := range map[string]string{"ja-JP-Chirp3-HD-Achernar": "ja-JP", "en-US-Chirp3-HD-Achernar": "en-US"} {
+		if got := voiceLang(v); got != want {
+			t.Fatalf("%s → %s，要 %s", v, got, want)
+		}
+	}
+}
+
+// 页面里那行 const LANG 是服务端换语言的抓手，改页面时别弄没了。
+func TestPageHasLangSwitch(t *testing.T) {
+	if strings.Count(string(indexHTML), "const LANG = 'ja';") != 1 {
+		t.Fatal("index.html 里要正好有一行 const LANG = 'ja';")
+	}
+}
