@@ -173,6 +173,7 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .part.made::after{content:"";position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--green2)}
 .part.on.made::after{background:#fff}
 .part.off{opacity:.35;cursor:default}
+.part small{display:block;font-size:11.5px;font-weight:700;opacity:.65;line-height:1.2}
 .ciju-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
 .ciju-row label{display:flex;align-items:center;gap:10px;color:var(--sub);font-weight:700;font-size:15px}
 .ciju-row input{font:inherit;font-size:18px;font-weight:700;width:96px;padding:9px 12px;border:1.5px solid var(--line);border-radius:12px;color:var(--ink);background:#fff;outline:none}
@@ -328,6 +329,7 @@ a.pdf:hover{text-decoration:underline}
   </div>
   <div class="sum-btns">
     <button class="btn teal" id="sumNext" hidden></button>
+    <button class="btn coral" id="sumCiju" hidden></button>
     <button class="btn ghost" id="sumHome">回首页 <kbd>Esc</kbd></button>
   </div>
   <button class="undo" id="sumUndo" hidden>撤销上一下（Z）</button>
@@ -470,9 +472,11 @@ async function loadHome(){
   if (EN){
     if (H.next) $('#nextName').innerHTML = '从第 <input id="fromNo" type="number" min="1" max="' + H.total + '" value="' + H.next.no + '" title="想看后面的，改这个数"> 个接着';
     $('#nextN').hidden = true;
-    $('#lessonHint').textContent = busy ? '先把左边的复习做完，再过新的' : enough ? '今天的新词够了，接着去写句子吧' :
-      '词按常用程度排，前面的最常用；想看后面的，改上面那个数';
-    $('#lessonBtnText').textContent = enough ? '还想学就再攒 ' + POOL + ' 个' : '过新词';
+    const full = H.pool >= POOL;                                      // 攒够了、没考就退出去了
+    $('#lessonHint').textContent = busy ? '先把左边的复习做完，再过新的' : full ? '不会的攒够 ' + H.pool + ' 个了，还差考两轮' :
+      enough ? '今天的新词够了，接着去写句子吧' : '词按常用程度排，前面的最常用；想看后面的，改上面那个数';
+    $('#lessonBtnText').textContent = full ? '考这 ' + H.pool + ' 个' : H.pool ? '接着攒（' + H.pool + ' / ' + POOL + '）' :
+      enough ? '还想学就再攒 ' + POOL + ' 个' : '过新词';
     $('#todayN').hidden = !H.todayWords;
     $('#todayN').textContent = '今天新学 ' + H.todayWords + ' 个';
   } else {
@@ -492,7 +496,7 @@ async function loadHome(){
     (tot ? '「最近7天想起来」' + H.recent.ok + '/' + tot + '：七成以上＝第一天学得够了；不到一半＝第一天过得太快，' + (EN ? '少攒几个' : '少学一课') + '或者多看两眼。' : '');
 }
 
-function enoughToday(){ return EN ? H.todayWords >= POOL : H.todayParts >= DAILY; }
+function enoughToday(){ return EN ? H.todayWords >= POOL && H.pool < POOL : H.todayParts >= DAILY; }
 
 function homePrimary(){
   if (!H) return;
@@ -519,12 +523,17 @@ async function startReview(){
 async function startLesson(){
   let L;
   try { L = await api('/api/lesson'); } catch(e){ toast(e.message, 'bad'); return; }
-  if (!L.words.length){ toast('没有新课了'); loadHome(); return; }
+  if (!L.words.length && !L.pool){ toast('没有新课了'); loadHome(); return; }
   S = newSession('lesson');
   S.part = L.part;
   S.queue = L.words.map(w => ({w, kind: 'look'}));
   S.lookIds = L.words.map(w => w.id);
-  show('session'); render();
+  if (L.pool){                                    // 英语：上回攒到一半退出去的，接着攒
+    S.learn = L.pool; S.learn.forEach(w => { S.res[w.id] = []; });
+    if (S.learn.length >= POOL) S.queue = [];
+  }
+  show('session');
+  if (S.queue.length) render(); else phaseEnd();  // 上回正好攒够就退了：直接考
 }
 
 // ---------- 一张卡 ----------
@@ -668,7 +677,8 @@ async function undo(){
   toast('撤销了');
 }
 
-function quit(){ player.pause(); S = null; show('home'); loadHome(); }
+function goHome(){ player.pause(); S = null; show('home'); loadHome(); }
+function quit(){ goHome(); if (EN) cijuLoad(true); }   // 英语：刚考完的那批要马上出现在「写句子」里
 
 // ---------- 一轮背完 ----------
 
@@ -705,12 +715,24 @@ async function summary(){
   $('#sumChipsTitle').textContent = chipsTitle;
   $('#sumChips').innerHTML = chips.map(chip).join('');
   $('#sumUndo').hidden = !S.undo;
-  $('#sumNext').hidden = true;
+  $('#sumNext').hidden = $('#sumCiju').hidden = true;
+  if (EN && S.mode === 'lesson' && S.learn.length) sumCiju(S.learn.length);
   try { H = await api('/api/home'); } catch(e){ return; }
   const nb = $('#sumNext');
   if (H.due > 0){ nb.innerHTML = '去复习（' + H.due + ' 个） <kbd>回车</kbd>'; nb.onclick = startReview; nb.hidden = false; }
   else if (H.next && !enoughToday()){ nb.innerHTML = (EN ? '接着过新词' : (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课') + ' <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
-  else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + (EN ? '今天的新词够了' : '今天的 ' + DAILY + ' 课学完了') + '，接着去写句子吧。'; }
+  else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + (EN ? '今天的新词够了。' : '今天的 ' + DAILY + ' 课学完了，接着去写句子吧。'); }
+}
+
+// 英语：刚考完的这一批，当场就能拿去出句子。只认鼠标点，不给回车：考完那几下回车容易连着按出去。
+async function sumCiju(n){
+  await cijuLoad(false);
+  const last = C.lessons[C.lessons.length - 1];
+  if (!last || last.done || $('#summary').hidden) return;
+  const b = $('#sumCiju');
+  b.textContent = '用这 ' + n + ' 个词出句子，打印出来写';
+  b.onclick = () => { C.sel = new Set([last.part]); goHome(); cijuGo(true); $('#ciju').scrollIntoView({block: 'center'}); };
+  b.hidden = false;
 }
 
 // ---------- 按钮和键盘 ----------
@@ -779,13 +801,13 @@ if (EN){
   $('.home-grid .card:nth-child(2) .label').textContent = '新词';
   for (const [c, t] of [['known', '会'], ['fresh', '还没过']]) $('.p-' + c + ' span').textContent = t;
   $('#cijuName').textContent = '写句子';
-  $('#cijuSub').textContent = '勾几课（带绿点的是出过的），把那几课的中译英句子排成 PDF。一个词四句，前三句从短到长，最后一句换个场景。';
+  $('#cijuSub').textContent = '攒够 20 个不会的、考完两轮，就是一批。勾哪一批，Gemini 就拿那批的词写中译英句子，排好版存成 PDF：一个词四句，前三句从短到长，最后一句换个场景。一批大约 10 分钟。';
   $('#cijuCountBox').remove();
-  $('#cijuMake').textContent = '出 PDF';
-  $('#cijuPrint').textContent = '出并打印';
 }
 
 // ---------- 词句加量（原来的 :8098，12-16 并进来）：勾几课、每课几句，出题／出题并打印 ----------
+// 英语按批：一批＝过新词时一起攒、一起考的那些词。
+const UNIT = EN ? '批' : '课';
 const C = {lessons: [], sel: new Set(), outs: [], all: false, timer: null};
 
 async function cijuLoad(first){
@@ -793,18 +815,18 @@ async function cijuLoad(first){
   try { d = await (await fetch('/api/ciju/lessons')).json(); } catch { return; }
   C.lessons = d.lessons || [];
   C.outs = d.outputs || [];
-  if (first && d.next) C.sel.add(d.next);   // 默认勾上第一个没出过的课
+  if (first && d.next){ if (EN) C.sel.clear(); C.sel.add(d.next); }   // 默认勾上第一个没出过的课；英语只勾刚背的那批
   cijuParts(); cijuHint(); cijuOuts();
 }
 
 function cijuParts(){
   $('#parts').innerHTML = C.lessons.map(l => {
     const on = C.sel.has(l.part);
-    const ok = EN || l.targets > 0;                 // 英语只列句子写好了的课
-    const tip = EN ? `第 ${l.part} 课：${l.sents} 句${l.done ? '，出过了' : ''}` :
+    const ok = l.targets > 0;
+    const tip = EN ? `第 ${l.part} 批，${l.day} 背的 ${l.size} 个词${l.done ? '，出过了' : ''}` :
       ok ? `第 ${l.part} 课：要练 ${l.targets} 个词${l.done ? `，出过 ${l.done} 回` : ''}` : `第 ${l.part} 课的词都标成完全会了`;
     return `<label class="part${on ? ' on' : ''}${l.done ? ' made' : ''}${ok ? '' : ' off'}" title="${tip}">` +
-      `<input type="checkbox" value="${l.part}"${on ? ' checked' : ''}${ok ? '' : ' disabled'}>${l.part}</label>`;
+      `<input type="checkbox" value="${l.part}"${on ? ' checked' : ''}${ok ? '' : ' disabled'}>${l.part}${EN ? `<small>${l.day}</small>` : ''}</label>`;
   }).join('');
 }
 
@@ -814,9 +836,11 @@ function cijuHint(msg){
   if (msg){ h.textContent = msg; return; }
   const n = EN ? 0 : +$('#cijuCount').value || 0;
   const ls = C.lessons.filter(l => C.sel.has(l.part)).sort((a, b) => a.part - b.part);
-  if (!ls.length){ h.textContent = '先勾一课。'; return; }
+  $('#cijuMake').hidden = $('#cijuPrint').hidden = !C.lessons.length;
+  if (!C.lessons.length){ h.textContent = EN ? '还没攒够一批。攒够了、考完两轮，这儿就能给它们出句子。' : ''; return; }
+  if (!ls.length){ h.textContent = `先勾一${UNIT}。`; return; }
   if (EN){
-    h.textContent = ls.map(l => `第 ${l.part} 课 ${l.sents} 句`).join('；') + '。都是常用词，不用先背；写不出来的词圈上。';
+    h.textContent = ls.map(l => `第 ${l.part} 批（${l.day} 背的 ${l.size} 个）：${l.words.join('、')}`).join('；') + `。一共 ${ls.reduce((n, l) => n + l.size * 4, 0)} 句。`;
     return;
   }
   const per = ls.map(l => {
@@ -830,7 +854,7 @@ function cijuOuts(){
   const list = C.all ? C.outs : C.outs.slice(0, 8);
   $('#cijuOuts').innerHTML = '<div class="label">出过的</div>' + (C.outs.length ? list.map(o => {
     const ver = o.name.includes('_') ? `（第 ${o.name.split('_')[1]} 版）` : '';
-    return `<div class="out"><span>第 ${o.part} 课${ver}</span><span class="on-n">${o.n} 句</span><span class="when">${esc(o.time)}</span>` +
+    return `<div class="out"><span>第 ${o.part} ${UNIT}${ver}</span><span class="on-n">${o.n} 句</span><span class="when">${esc(o.time)}</span>` +
       (o.pdf ? `<a class="pdf" href="/ciju/pdf/${o.name}" target="_blank">打开 PDF</a>` : '') + '</div>';
   }).join('') : '<div class="out when">还没出过</div>') +
     (C.outs.length > 8 ? `<button class="more" id="cijuMore">${C.all ? '收起' : `看全部 ${C.outs.length} 份`}</button>` : '');
@@ -846,7 +870,7 @@ async function cijuJobs(){
   box.innerHTML = '<div class="label">正在出 · 刚出完</div>' + js.map(j => {
     const t = j.state === 'running' ? '已经 ' + dur(now - j.started) : '用了 ' + dur(j.finished - j.started);
     return `<div class="job ${j.state}"><span class="jdot"></span><div>` +
-      `<div class="jt">第 ${j.part} 课 · ${j.count} 句 · ${j.print || EN ? '' : '只出题 · '}${esc(j.stage)}</div>` +
+      `<div class="jt">第 ${j.part} ${UNIT} · ${j.count} 句 · ${j.print ? '' : '只出题 · '}${esc(j.stage)}</div>` +
       `<div class="jm">${esc(j.msg || '')}　${t}</div></div>` +
       (j.pdf ? `<a class="pdf" href="/ciju/pdf/${j.pdf}" target="_blank">打开 PDF</a>` : '') + '</div>';
   }).join('');
@@ -859,13 +883,13 @@ async function cijuGo(print){
   const btns = [$('#cijuMake'), $('#cijuPrint')];
   if (btns.some(b => b.disabled)) return;
   const parts = [...C.sel].sort((a, b) => a - b);
-  if (!parts.length){ cijuHint('先勾一课。'); return; }
+  if (!parts.length){ cijuHint(`先勾一${UNIT}。`); return; }
   btns.forEach(b => { b.disabled = true; });
   try {
     const r = await fetch('/api/ciju/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(EN ? {parts, print} : {parts, count: +$('#cijuCount').value, print})});
     if (!r.ok){ cijuHint((await r.text()).trim()); return; }
-    toast(`${parts.length} 课开始出了${print ? '，出完直接打印' : '，只出 PDF 不打印'}`);
+    toast(`${parts.length} ${UNIT}开始出了${print ? '，出完直接打印' : '，只出 PDF 不打印'}`);
     C.sel.clear(); cijuParts(); cijuHint();
     await cijuJobs();
   } catch (err) {

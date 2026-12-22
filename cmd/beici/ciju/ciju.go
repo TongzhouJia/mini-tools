@@ -58,6 +58,7 @@ type Config struct {
 	Printer string // 打印机队列名
 	Printed string // 打过的 CSV 快照目录
 	Data    string // 工作目录（每次出题一个子目录）
+	Out     string // 出好的 CSV 放哪（PDF 在它底下的 打印/）；空的＝日语目录/词句加量
 }
 
 func home(p string) string {
@@ -236,7 +237,12 @@ type output struct {
 	mod  time.Time
 }
 
-func outDir() string { return filepath.Join(cfg.Dir, "词句加量") }
+func outDir() string {
+	if cfg.Out != "" {
+		return cfg.Out
+	}
+	return filepath.Join(cfg.Dir, "词句加量")
+}
 func pdfDir() string { return filepath.Join(outDir(), "打印") }
 
 func outputs() []output {
@@ -658,13 +664,21 @@ func makePDF(page, pdfPath, work string) error {
 
 var pagesRe = regexp.MustCompile(`Pages:\s+(\d+)`)
 
-func pdfPages(pdf string) string {
+func pageCount(pdf string) int {
 	out, err := exec.Command("pdfinfo", pdf).Output()
 	if err != nil {
-		return ""
+		return 0
 	}
+	n := 0
 	if m := pagesRe.FindSubmatch(out); m != nil {
-		return "、" + string(m[1]) + " 页"
+		n, _ = strconv.Atoi(string(m[1]))
+	}
+	return n
+}
+
+func pdfPages(pdf string) string {
+	if n := pageCount(pdf); n > 0 {
+		return fmt.Sprintf("、%d 页", n)
 	}
 	return ""
 }

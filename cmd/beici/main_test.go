@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -205,5 +206,66 @@ func TestEnglishStream(t *testing.T) {
 	s.handleHome(rec, httptest.NewRequest("GET", "/api/home", nil))
 	if err := json.Unmarshal(rec.Body.Bytes(), &H); err != nil || H.TodayWords != 1 || H.Next.No != 2 {
 		t.Fatalf("首页该是今天 1 个生词、从第 2 个接着：%s（%v）", rec.Body, err)
+	}
+}
+
+// 英语攒批：标了不会的归正在攒的那批；退出去再进来接着攒；一开始考第 1 轮就封口，再攒的归下一批。
+func TestEnglishBatches(t *testing.T) {
+	defer func(l, d string) { *lang, *fakeDay = l, d }(*lang, *fakeDay)
+	*lang, *fakeDay = "en", "2026-12-22"
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "001.csv"), []byte("序号,份,英文,变化,中文,来源\n"+
+		"e1,1,point,,意义,4626\ne2,1,feed,,喂,4626\ne3,1,adapt,,适应,4626\ne4,1,adopt,,采用,4626\n"), 0o644)
+	s := &server{dir: dir, data: t.TempDir(), days: map[string]*dayStat{}, state: map[string]*wordState{}}
+	post := func(h http.HandlerFunc, body string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("%s → %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	pool := func() (ids string) {
+		t.Helper()
+		var L struct{ Pool []word }
+		rec := httptest.NewRecorder()
+		s.handleLesson(rec, httptest.NewRequest("GET", "/api/lesson", nil))
+		if err := json.Unmarshal(rec.Body.Bytes(), &L); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range L.Pool {
+			ids += w.ID + " "
+		}
+		return ids
+	}
+	post(s.handleMark, `{"id":"e1","action":"known"}`)
+	post(s.handleMark, `{"id":"e2","action":"learn"}`)
+	post(s.handleMark, `{"id":"e3","action":"learn"}`)
+	if got := pool(); got != "e2 e3 " {
+		t.Fatalf("攒到一半该是 e2 e3，拿到 %q", got)
+	}
+	post(s.handleUndo, `{"id":"e3"}`)
+	if got := pool(); got != "e2 " {
+		t.Fatalf("撤销以后只剩 e2，拿到 %q", got)
+	}
+	post(s.handleMark, `{"id":"e3","action":"learn"}`)
+	post(s.handleAnswer, `{"id":"e3","ok":true,"step":"round1"}`)
+	post(s.handleAnswer, `{"id":"e2","ok":false,"step":"round1"}`)
+	if got := pool(); got != "" || s.sealed != 1 {
+		t.Fatalf("考上了就该封口：pool=%q sealed=%d", got, s.sealed)
+	}
+	post(s.handleMark, `{"id":"e4","action":"learn"}`)
+	rec := httptest.NewRecorder()
+	s.handleHome(rec, httptest.NewRequest("GET", "/api/home", nil))
+	var H struct{ Pool, TodayWords int }
+	if err := json.Unmarshal(rec.Body.Bytes(), &H); err != nil || H.Pool != 1 || H.TodayWords != 3 {
+		t.Fatalf("首页该是正攒着 1 个、今天 3 个：%s（%v）", rec.Body, err)
+	}
+	if s.state["e2"].Batch != 1 || s.state["e3"].Batch != 1 || s.state["e4"].Batch != 2 {
+		t.Fatalf("批次不对：%+v %+v %+v", s.state["e2"], s.state["e3"], s.state["e4"])
+	}
+	again := &server{dir: dir, data: s.data} // 重启以后还认得
+	if err := again.load(); err != nil || again.sealed != 1 || again.state["e4"].Batch != 2 {
+		t.Fatalf("重启丢了批次：sealed=%d err=%v", again.sealed, err)
 	}
 }

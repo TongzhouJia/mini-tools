@@ -103,9 +103,10 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
   方向反过来：看英文想中文，翻开才念。会不会只有一条规矩：先自己念一遍，第一个冒出来的意思，翻开中文里有它就算会；
   没有，或者念不出来，算不会。所以中文要把常见的意思都列上，不写长得像的词。会不会用交给纸上的句子。
   过新词不按课停：不会的攒够 20 个（页面里的 POOL）就停下来考两轮，也可以点「先学这几个」；
-  首页「今天的新词够了」也按这 20 个算，不按 3 课算。
+  首页「今天的新词够了」也按这 20 个算，不按 3 课算。攒到一半退出去，下回接着攒，不从零数。
+  一起考的这些就是「一批」（state.json 里每个词的 batch，sealed＝考过的最后一批），写句子按批出。
   词按常用程度排，前面的最常用；想直接看后面的，改首页「从第几个接着」那个数，前面没过的留着，后面过完了再接上。
-  首页下面那块是「写句子」：句子事先写好放在 英语/词句/NNN.csv，这里只排版、打印，不现出题。
+  首页下面那块是「写句子」：勾哪一批，就拿那一批的词现出题（说明在后面）。
   两份的首页右上角可以互相跳。
 
 用法：
@@ -172,6 +173,7 @@ type wordState struct {
 	Last    string `json:"last,omitempty"`    // 上回复习是哪天
 	Reviews int    `json:"reviews,omitempty"` // 复习考了几回（不算学新课那天的两轮）
 	Lapses  int    `json:"lapses,omitempty"`  // 复习时没想起来几回
+	Batch   int    `json:"batch,omitempty"`   // 英语：第几批攒的；写句子按批出题
 }
 
 // 每天复习（不算学新课那天的两轮、不算「再看一次」）想起来几个、没想起来几个。
@@ -385,6 +387,7 @@ type server struct {
 	state     map[string]*wordState
 	days      map[string]*dayStat
 	from      int        // 英语：从第几个词开始过，0＝从头（首页可以改）
+	sealed    int        // 英语：考过两轮的最后一批是第几批；正在攒的是 sealed+1
 	last      *undoEntry // 只记最近一下改了状态的（第一遍、复习）；当天两轮和「再看一次」不改状态
 	ttsKey    string     // 谷歌语音合成的密钥；空的就不念
 }
@@ -395,6 +398,8 @@ type stateFile struct {
 	Words map[string]*wordState `json:"words"`
 	Days  map[string]*dayStat   `json:"days,omitempty"`
 	From  int                   `json:"from,omitempty"`
+	// 英语：过新词时标了「不会」的归进正在攒的那一批，一开始考两轮这批就封口，下一个不会的归下一批。
+	Sealed int `json:"sealed,omitempty"`
 }
 
 func (s *server) load() error {
@@ -416,12 +421,12 @@ func (s *server) load() error {
 	if f.Days != nil {
 		s.days = f.Days
 	}
-	s.from = f.From
+	s.from, s.sealed = f.From, f.Sealed
 	return nil
 }
 
 func (s *server) save() error {
-	b, err := json.MarshalIndent(stateFile{Words: s.state, Days: s.days, From: s.from}, "", " ")
+	b, err := json.MarshalIndent(stateFile{Words: s.state, Days: s.days, From: s.from, Sealed: s.sealed}, "", " ")
 	if err != nil {
 		return err
 	}
@@ -548,12 +553,16 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		Recent   dayStat     `json:"recent"`     // 最近 7 天（含今天）复习想起来几个、没想起来几个
 		TodayNew int         `json:"todayParts"` // 今天开了几课新课（有词是今天过第一遍的课）
 		TodayGot int         `json:"todayWords"` // 今天新学了几个词（英语按这个算够不够）
+		Pool     int         `json:"pool"`       // 英语：正在攒的这批有几个，还没考两轮
 	}{Today: t, Total: len(words), Skipped: skipped}
 	left, size := map[int]int{}, map[int]int{}
 	todayParts := map[int]bool{}
 	for _, wd := range words {
 		size[wd.Part]++
 		st := s.state[wd.ID]
+		if st != nil && st.Batch > s.sealed {
+			out.Pool++
+		}
 		if st != nil && st.First == t {
 			todayParts[wd.Part] = true
 			if st.Status == stLearning {
@@ -672,8 +681,14 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 		Part  int    `json:"part"`
 		Size  int    `json:"size"`
 		Words []word `json:"words"`
+		Pool  []word `json:"pool,omitempty"` // 英语：上回攒到一半、还没考的，接着攒
 	}{Words: []word{}}
 	if *lang == "en" { // 英语不按课停：没过的词按顺序给一长串，页面攒够生词自己停
+		for _, wd := range words {
+			if st := s.state[wd.ID]; st != nil && st.Batch == s.sealed+1 {
+				out.Pool = append(out.Pool, wd)
+			}
+		}
 		out.Words = append(out.Words, s.unseen(words, 300)...)
 		out.Part, out.Size = part, len(out.Words)
 		writeJSON(w, out)
@@ -727,6 +742,9 @@ func (s *server) handleMark(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if *lang == "en" && ns.Status == stLearning {
+		ns.Batch = s.sealed + 1
+	}
 	prev := clone(s.state[in.ID])
 	s.state[in.ID] = &ns
 	if err := s.save(); err != nil {
@@ -772,6 +790,15 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	cur := s.state[in.ID]
 	if in.Step != "review" { // 当天两轮、再看一次：只记一笔，不挪格子
+		if cur != nil && cur.Batch > s.sealed && in.Step == "round1" { // 开始考这一批了：封口
+			old := s.sealed
+			s.sealed = cur.Batch
+			if err := s.save(); err != nil {
+				s.sealed = old
+				fail(w, http.StatusInternalServerError, "存不上："+err.Error())
+				return
+			}
+		}
 		s.last = nil
 		s.logLine(wd, stepName, result, cur, cur)
 		if cur == nil {
