@@ -91,7 +91,7 @@ type enLesson struct {
 }
 
 func apiLessonsEn(w http.ResponseWriter, r *http.Request) {
-	files, _ := filepath.Glob(filepath.Join(enDir(), "按份拆分", "[0-9][0-9][0-9].csv"))
+	files, _ := filepath.Glob(filepath.Join(enDir(), "[0-9][0-9][0-9].csv")) // 只列句子写好了的课
 	sort.Strings(files)
 	ls := []enLesson{}
 	next := 0

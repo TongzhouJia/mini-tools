@@ -117,14 +117,9 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .ja{font-size:clamp(40px,7vw,84px);font-weight:800;line-height:1.2;color:#2c2320;word-break:break-word;cursor:pointer}
 .ja:hover{color:#5a3f33}
 .kana{font-size:clamp(20px,2.6vw,30px);color:var(--sub);font-weight:600}
-/* 英语卡片：一句中文＋挖了空的英文 */
-.zh.sent{font-size:clamp(24px,3vw,36px);font-weight:700}
-.hit{color:var(--coral2);font-weight:800}
-.cloze{font-size:clamp(26px,3.5vw,44px);font-weight:700;line-height:1.5;color:#2c2320;word-break:break-word}
-.gap{display:inline-block;min-width:3.6em;border-bottom:4px solid var(--coral2);color:var(--coral2);font-weight:800;text-align:left;padding:0 .12em;line-height:1.15}
-.gap.short{min-width:1.7em}
-.ja.base{font-size:clamp(26px,3.2vw,40px)}
-.gloss{font-size:18px;color:var(--sub);font-weight:700}
+/* 英语：看英文想中文，上面的大字是英文 */
+.zh.word{font-size:clamp(44px,7.4vw,88px);line-height:1.15;color:#2c2320;cursor:pointer}
+.ja.mean{font-size:clamp(28px,4vw,48px);line-height:1.35;cursor:default}
 .tell{font-size:17px;line-height:1.6;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:9px 18px;max-width:760px}
 .replay{font-size:13px;color:#c4ae9e;font-weight:600}
 .dots{margin-top:14px}
@@ -137,6 +132,9 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .two .btn,#reveal{padding:21px 12px;font-size:21px}
 .undo{display:block;margin:18px auto 0;border:0;background:none;color:var(--sub);font-size:15px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:8px}
+
+.links{display:flex;justify-content:center;gap:34px}
+.links .undo{margin:18px 0 0}
 
 /* ---------- 一轮结束 ---------- */
 .done-card{text-align:center;padding:34px 30px 30px;max-width:760px;margin:20px auto 0}
@@ -293,12 +291,10 @@ a.pdf:hover{text-decoration:underline}
   <div class="card flash" id="flash">
     <div class="meta"><span class="tag" id="tag"></span><span class="ribbon" id="ribbon"></span><span class="from" id="from"></span></div>
     <div class="zh" id="zh" lang="zh-CN"></div>
-    <div class="cloze" id="cloze" lang="en" hidden></div>
     <div class="answer">
       <div class="sep"></div>
       <div class="ja" id="ja" lang="ja" title="点一下或按 R 再念一遍"></div>
       <div class="kana" id="kana" lang="ja"></div>
-      <div class="gloss" id="gloss" hidden></div>
       <div class="tell" id="tell" hidden></div>
       <div class="replay">R 再听一遍</div>
       <div class="dots" id="dots"></div>
@@ -312,7 +308,10 @@ a.pdf:hover{text-decoration:underline}
       <button class="btn pos" id="pos"><span id="posText">想起来了</span><kbd>回车</kbd></button>
     </div>
   </div>
-  <button class="undo" id="undo" hidden>撤销上一下（Z）</button>
+  <div class="links">
+    <button class="undo" id="enough" hidden></button>
+    <button class="undo" id="undo" hidden>撤销上一下（Z）</button>
+  </div>
  </div>
 </section>
 
@@ -352,16 +351,16 @@ const TIPS = {
   relearn:'刚才没想起来的，再看一次，这次不挪格子。'
 };
 if (EN) Object.assign(TIPS, {
-  look:'看中文，把空填上。一点没犹豫＝完全会；犹豫了就点要学。点错了不要紧，写句子的时候还会碰上。',
-  round1:'换了一句，还是那个词。几秒内说对＝想起来了，后面带不带 s、ed 不计较；说成一家的别的词不算。',
-  round2:'又换了一句，顺序也打乱了。',
-  review:'几秒内说对＝想起来了，往后挪一格，带不带 s、ed 不计较；犹豫了就算没想起来，回到明天。',
-  relearn:'刚才没想起来的，换一句再看一次，这次不挪格子。'
+  look:'认识就按回车，直接过，大概知道是什么意思也算：会不会用，写句子的时候再说。不认识的按空格看意思。',
+  round1:'刚攒的生词，看英文想中文。说得出大概意思＝想起来了。',
+  review:'看英文想中文。说得出大概意思＝想起来了，往后挪一格；想不起来就回到明天。'
 });
 const RIBBON = {look:['第一遍 · 挑出完全会的','r-first'], round1:['第 1 轮 · 共 2 轮',''], round2:['第 2 轮 · 共 2 轮',''],
   review:['复习','r-review'], relearn:['再看一次','r-again']};
+if (EN) RIBBON.look = ['过新词 · 只留不认识的', 'r-first'];
 const WEEK = ['日','一','二','三','四','五','六'];
 const GUARD_MS = 300;  // 翻开后这么久之内按的不算：连按两下得先看一眼答案
+const POOL = 20;       // 英语：过新词时攒够这么多生词就停下来考，一天也按这么多算够
 const DAILY = 3;       // 一天学几课新课。多学一课＝往后一个月多出八九十次复习，所以够了就提示去写句子
 
 let H = null;   // 首页数据
@@ -426,21 +425,11 @@ function loadAudio(say){
   return p;
 }
 
-// 英语卡片：一个词几句，第一遍、两轮、每次复习轮着换，免得背下来的是那一句、不是那个词
-function sentOf(c){
-  const ss = c.w.sents || [];
-  if (!ss.length) return null;
-  const k = c.kind === 'look' ? 0 : c.kind === 'round' ? (S.phase === 'round1' ? 1 : 2) : (c.w.reviews || 0) + (c.re || 0);
-  return ss[k % ss.length];
-}
-function sayOf(c){ const st = sentOf(c); return st ? st.say : c.w.say; }
-
 async function speak(c){
-  const say = c && sayOf(c);
-  if (!say) return;
+  if (!c || !c.w.say) return;
   try {
-    const url = await loadAudio(say);
-    if (!S || S.queue[S.idx] !== c || !S.revealed) return;   // 等读音的时候已经翻到下一张了
+    const url = await loadAudio(c.w.say);
+    if (!S || S.queue[S.idx] !== c || (!EN && !S.revealed)) return;   // 等读音的时候已经翻到下一张了
     player.pause(); player.src = url; player.currentTime = 0;
     await player.play();
   } catch(e){
@@ -449,7 +438,7 @@ async function speak(c){
 }
 
 function prefetch(){
-  for (const c of [S.queue[S.idx], S.queue[S.idx + 1]]) if (c && sayOf(c)) loadAudio(sayOf(c)).catch(() => {});
+  for (const c of [S.queue[S.idx], S.queue[S.idx + 1]]) if (c && c.w.say) loadAudio(c.w.say).catch(() => {});
 }
 
 // ---------- 首页 ----------
@@ -473,14 +462,24 @@ async function loadHome(){
     $('#startLesson').hidden = true;
   }
   const busy = H.due > 0 && !!H.next;                                // 有复习：回车先开复习
-  const enough = !busy && !!H.next && H.todayParts >= DAILY;          // 今天的课学够了：回车不再开新课
-  $('#lessonHint').hidden = !(busy || enough);
-  $('#lessonHint').textContent = busy ? '先把左边的复习做完，再学新的' : '今天的 ' + DAILY + ' 课学完了，接着去写句子吧';
+  const enough = !busy && !!H.next && enoughToday();                  // 今天的新词学够了：回车不再开新的
+  $('#lessonHint').hidden = !(busy || enough || (EN && H.next));
   $('#startLesson').classList.toggle('soft', busy || enough);
-  $('#lessonBtnText').textContent = enough ? '还想学就再来一课' : '学这一课';
   $('#lessonKey').hidden = busy || enough;
-  $('#todayN').hidden = !H.todayParts;
-  $('#todayN').textContent = '今天学了 ' + H.todayParts + '/' + DAILY + ' 课';
+  if (EN){
+    if (H.next) $('#nextName').textContent = '从第 ' + H.next.no + ' 个接着';
+    $('#nextN').hidden = true;
+    $('#lessonHint').textContent = busy ? '先把左边的复习做完，再过新的' : enough ? '今天的生词够了，接着去写句子吧' :
+      '认识的一下就过，不认识的攒够 ' + POOL + ' 个就停下来学';
+    $('#lessonBtnText').textContent = enough ? '还想学就再攒 ' + POOL + ' 个' : '过新词';
+    $('#todayN').hidden = !H.todayWords;
+    $('#todayN').textContent = '今天新学 ' + H.todayWords + ' 个生词';
+  } else {
+    $('#lessonHint').textContent = busy ? '先把左边的复习做完，再学新的' : '今天的 ' + DAILY + ' 课学完了，接着去写句子吧';
+    $('#lessonBtnText').textContent = enough ? '还想学就再来一课' : '学这一课';
+    $('#todayN').hidden = !H.todayParts;
+    $('#todayN').textContent = '今天学了 ' + H.todayParts + '/' + DAILY + ' 课';
+  }
   $('#sLearn').textContent = H.learning;
   $('#sDone').textContent = H.done;
   $('#sKnown').textContent = H.known;
@@ -489,12 +488,14 @@ async function loadHome(){
   $('#sRecall').textContent = tot ? Math.round(H.recent.ok / tot * 100) + '%' : '—';
   $('#sRecallLabel').textContent = tot ? '最近7天想起来' : '最近7天还没复习';
   $('#caption').textContent = (H.tomorrow ? '明天到期 ' + H.tomorrow + ' 个。' : '') +
-    (tot ? '「最近7天想起来」' + H.recent.ok + '/' + tot + '：七成以上＝第一天学得够了；不到一半＝第一天过得太快，少学一课或者多看两眼。' : '');
+    (tot ? '「最近7天想起来」' + H.recent.ok + '/' + tot + '：七成以上＝第一天学得够了；不到一半＝第一天过得太快，' + (EN ? '少攒几个' : '少学一课') + '或者多看两眼。' : '');
 }
+
+function enoughToday(){ return EN ? H.todayWords >= POOL : H.todayParts >= DAILY; }
 
 function homePrimary(){
   if (!H) return;
-  if (H.due > 0) startReview(); else if (H.next && H.todayParts < DAILY) startLesson();
+  if (H.due > 0) startReview(); else if (H.next && !enoughToday()) startLesson();
 }
 
 // ---------- 开一轮 ----------
@@ -533,39 +534,26 @@ function dotsHTML(lv){
   return h + '</div><div class="dotlabel">现在在「' + LEVELS[lv] + '」这一格</div>';
 }
 
-// 【】里的词：hit＝翻开后标出来，gap＝正面挖空，只露开头的字母（一个字母的词没什么可挖，照写）
-function hit(s){ return esc(s).replace(/【(.+?)】/g, '<b class="hit">$1</b>'); }
-function gap(s, hint){
-  const n = (hint || '').length || 1;
-  return esc(s).replace(/【(.+?)】/g, (_, t) => t.split(' ').map((x, i) => x.length === 1 ? '<b class="hit">' + x + '</b>' :
-    '<span class="gap' + (i && x.length < 4 ? ' short' : '') + '">' + x.slice(0, i ? 1 : n) + '</span>').join(' '));
-}
+// 英语过新词、还没翻开的时候：认识的按回车直接过，不用先翻
+function quick(){ return EN && S && !S.revealed && S.queue[S.idx] && S.queue[S.idx].kind === 'look'; }
 
 function render(){
   const c = S.queue[S.idx]; if (!c) return;
   const w = c.w;
   const step = c.kind === 'relearn' ? 'relearn' : S.phase;
-  $('#title').textContent = S.mode === 'review' ? '今天的复习' : '第 ' + S.part + ' 课';
-  $('#prog').textContent = (S.idx + 1) + ' / ' + S.queue.length;
-  $('#fill').style.width = (S.idx / S.queue.length * 100) + '%';
+  const pooling = EN && S.phase === 'look';   // 英语过新词：进度看攒了几个生词，不看过了几张
+  $('#title').textContent = S.mode === 'review' ? '今天的复习' : EN ? (pooling ? '过新词' : '刚攒的生词') : '第 ' + S.part + ' 课';
+  $('#prog').textContent = pooling ? '生词 ' + S.learn.length + ' / ' + POOL : (S.idx + 1) + ' / ' + S.queue.length;
+  $('#fill').style.width = (pooling ? S.learn.length / POOL : S.idx / S.queue.length) * 100 + '%';
   $('#tip').textContent = TIPS[step];
   const rb = $('#ribbon'); rb.textContent = RIBBON[step][0]; rb.className = 'ribbon ' + RIBBON[step][1];
   const tag = $('#tag');
-  tag.textContent = w.cat || ''; tag.className = 'tag ' + (CAT_CLASS[w.cat] || 'c-kanji'); tag.style.visibility = w.cat && !sentOf(c) ? 'visible' : 'hidden';
-  $('#from').textContent = S.mode === 'review' ? '第 ' + w.part + ' 课' : '';
-  const st = sentOf(c);
-  $('#zh').classList.toggle('sent', !!st);
-  $('#ja').classList.toggle('base', !!st);
-  $('#cloze').hidden = $('#gloss').hidden = !st;
-  const tell = st ? [w.tell, st.note].filter(Boolean).join('。') : '';
-  $('#tell').hidden = !tell;
-  $('#tell').textContent = tell;
-  if (st){
-    $('#zh').innerHTML = hit(st.zh);
-    $('#cloze').innerHTML = S.revealed ? hit(st.en) : gap(st.en, w.hint);
-    $('#gloss').textContent = w.zh + (w.cat ? ' · ' + w.cat : '');
-  } else $('#zh').textContent = w.zh;
-  $('#ja').textContent = w.ja;
+  tag.textContent = w.cat || ''; tag.className = 'tag ' + (CAT_CLASS[w.cat] || 'c-kanji'); tag.style.visibility = w.cat && (!EN || S.revealed) ? 'visible' : 'hidden';
+  $('#from').textContent = EN ? '第 ' + w.no + ' 个' : S.mode === 'review' ? '第 ' + w.part + ' 课' : '';
+  $('#zh').textContent = EN ? w.ja : w.zh;
+  $('#ja').textContent = EN ? w.zh : w.ja;
+  $('#tell').hidden = !w.tell;
+  $('#tell').textContent = w.tell || '';
   $('#kana').textContent = w.kana || '';
   $('#kana').hidden = !w.kana;
   const dots = $('#dots');
@@ -575,14 +563,21 @@ function render(){
   f.classList.toggle('first', look);
   f.classList.toggle('revealed', S.revealed);
   if (!S.revealed){ f.classList.remove('enter'); void f.offsetWidth; f.classList.add('enter'); }
-  $('#reveal').hidden = S.revealed;
-  $('#two').hidden = !S.revealed;
-  $('#neg').className = 'btn ' + (look ? 'learn' : 'neg');
+  const q = quick();
+  $('#reveal').hidden = S.revealed || q;
+  $('#two').hidden = !S.revealed && !q;
+  $('#neg').className = 'btn ' + (q ? 'ghost' : look ? 'learn' : 'neg');
   $('#pos').className = 'btn ' + (look ? 'know' : 'pos');
-  $('#negText').textContent = look ? '要学' : '没想起来';
-  $('#posText').textContent = look ? '完全会' : '想起来了';
+  $('#negText').textContent = q ? '看意思' : look ? (EN ? '生词，要学' : '要学') : '没想起来';
+  $('#posText').textContent = look ? (EN ? '认识，过' : '完全会') : '想起来了';
+  $('#enough').hidden = !(pooling && S.learn.length >= 5);   // 太少了两轮挨得太近，考不出什么
+  $('#enough').textContent = '先学这 ' + S.learn.length + ' 个';
   $('#undo').hidden = !S.undo;
-  if (!S.revealed) prefetch();
+  if (!S.revealed){
+    S.shownAt = performance.now();
+    prefetch();
+    if (EN) speak(c);
+  }
 }
 
 function reveal(){
@@ -591,7 +586,7 @@ function reveal(){
   if (S.revealed) return;
   S.revealed = true; S.revealedAt = performance.now();
   render();
-  speak(S.queue[S.idx]);
+  if (!EN) speak(S.queue[S.idx]);
 }
 
 function setBusy(b){ for (const id of ['#neg', '#pos', '#reveal']) $(id).disabled = b; }
@@ -610,8 +605,8 @@ function relearnLater(c){
 }
 
 async function answer(pos){
-  if (!S || S.busy || !S.revealed) return;
-  if (performance.now() - S.revealedAt < GUARD_MS) return;
+  if (!S || S.busy || !(S.revealed || (pos && quick()))) return;
+  if (performance.now() - (S.revealed ? S.revealedAt : S.shownAt) < GUARD_MS) return;
   const c = S.queue[S.idx], w = c.w;
   const snap = snapshot();
   let server = false;
@@ -621,6 +616,7 @@ async function answer(pos){
       await api('/api/mark', {id: w.id, action: pos ? 'known' : 'learn'});
       server = true;
       if (pos) S.st.known++; else { S.learn.push(w); S.res[w.id] = []; }
+      if (EN && S.learn.length >= POOL) S.queue.length = S.idx + 1;   // 攒够了，停下来考
     } else if (c.kind === 'round'){
       await api('/api/answer', {id: w.id, ok: pos, step: S.phase});
       (S.res[w.id] = S.res[w.id] || []).push(pos);
@@ -657,7 +653,8 @@ function next(){
 function phaseEnd(){
   if (S.mode === 'lesson' && S.phase !== 'round2' && S.learn.length){
     S.phase = S.phase === 'look' ? 'round1' : 'round2';
-    const order = spacedOrder(S.learn, S.phase === 'round1' ? S.lookIds : S.lastIds);
+    const looked = EN ? S.learn.map(w => w.id) : S.lookIds;   // 英语中间隔着一大串认识的，只看生词之间的先后
+    const order = spacedOrder(S.learn, S.phase === 'round1' ? looked : S.lastIds);
     S.lastIds = order.map(w => w.id);
     S.queue = order.map(w => ({w, kind: 'round'}));
     S.idx = 0;
@@ -700,10 +697,10 @@ async function summary(){
     const res = w => S.res[w.id] || [];
     const both = S.learn.filter(w => res(w).length === 2 && res(w).every(x => x)).length;
     const none = S.learn.filter(w => res(w).length > 0 && res(w).every(x => !x));
-    $('#sumTitle').textContent = '第 ' + S.part + ' 课过完了';
-    $('#sumGrid').innerHTML = cell(S.st.known, '完全会', 'k1') + cell(S.learn.length, '新学', 'k2') + cell(both, '两轮都想起来', 'k3');
+    $('#sumTitle').textContent = EN ? '过了 ' + (S.st.known + S.learn.length) + ' 个词' : '第 ' + S.part + ' 课过完了';
+    $('#sumGrid').innerHTML = cell(S.st.known, EN ? '认识' : '完全会', 'k1') + cell(S.learn.length, EN ? '生词' : '新学', 'k2') + cell(both, '两轮都想起来', 'k3');
     chips = none; chipsTitle = '两轮都没想起来的（明天还会来，不用现在磨）';
-    $('#sumNote').textContent = S.learn.length ? '新学的 ' + S.learn.length + ' 个都从「明天」开始，明天考。' : '这课全会，没有要学的。';
+    $('#sumNote').textContent = S.learn.length ? '新学的 ' + S.learn.length + ' 个都从「明天」开始，明天考。' : EN ? '这些全认识，没有要学的。' : '这课全会，没有要学的。';
   } else {
     const seen = new Set();
     chips = S.st.badWords.filter(w => !seen.has(w.id) && seen.add(w.id));
@@ -721,8 +718,8 @@ async function summary(){
   try { H = await api('/api/home'); } catch(e){ return; }
   const nb = $('#sumNext');
   if (H.due > 0){ nb.innerHTML = '去复习（' + H.due + ' 个） <kbd>回车</kbd>'; nb.onclick = startReview; nb.hidden = false; }
-  else if (H.next && H.todayParts < DAILY){ nb.innerHTML = (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课 <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
-  else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + '今天的 ' + DAILY + ' 课学完了，接着去写句子吧。'; }
+  else if (H.next && !enoughToday()){ nb.innerHTML = (EN ? '接着过新词' : (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课') + ' <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
+  else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + (EN ? '今天的生词够了' : '今天的 ' + DAILY + ' 课学完了') + '，接着去写句子吧。'; }
 }
 
 // ---------- 按钮和键盘 ----------
@@ -730,13 +727,14 @@ async function summary(){
 $('#startReview').onclick = startReview;
 $('#startLesson').onclick = startLesson;
 $('#reveal').onclick = reveal;
-$('#neg').onclick = () => answer(false);
+$('#neg').onclick = () => quick() ? reveal() : answer(false);
+$('#enough').onclick = () => { if (S && !S.busy && S.learn.length){ S.queue.length = S.idx; phaseEnd(); } };
 $('#pos').onclick = () => answer(true);
 $('#undo').onclick = undo;
 $('#sumUndo').onclick = undo;
 $('#quit').onclick = quit;
 $('#sumHome').onclick = quit;
-$('#ja').onclick = () => { if (S && S.revealed) speak(S.queue[S.idx]); };
+$(EN ? '#zh' : '#ja').onclick = () => { if (S && (EN || S.revealed)) speak(S.queue[S.idx]); };
 // 鼠标点完按钮别让它留着焦点，不然接着按空格/回车会把那个按钮再点一次
 document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
@@ -763,11 +761,12 @@ document.addEventListener('keydown', e => {
   if ($('#session').hidden || !S) return;
   if (isSpace || isEnter){
     e.preventDefault();
+    if (isEnter && quick()){ answer(true); return; }   // 英语过新词：认识的回车直接过
     if (S.busy || !S.revealed){ reveal(); return; }   // 没翻开：空格、回车都是翻开
     answer(isEnter);                                   // 翻开了：空格＝左边，回车＝右边
     return;
   }
-  if (k === 'KeyR'){ e.preventDefault(); if (S.revealed) speak(S.queue[S.idx]); return; }  // 没翻开时不念，免得听出答案
+  if (k === 'KeyR'){ e.preventDefault(); if (EN || S.revealed) speak(S.queue[S.idx]); return; }  // 日语没翻开时不念，免得听出答案
   if (k === 'KeyZ'){ e.preventDefault(); undo(); return; }
   if (k === 'Escape'){ quit(); }
 });
@@ -779,7 +778,10 @@ $('#langs').innerHTML = [['ja', 8097, '日语'], ['en', 8098, '英语']].map(([l
 $('#langs').addEventListener('mousedown', e => e.preventDefault());
 if (EN){
   document.title = '背英语单词';
-  $('#ja').lang = $('#kana').lang = 'en';
+  $('#zh').lang = $('#kana').lang = 'en'; $('#zh').classList.add('word'); $('#zh').title = '点一下或按 R 再念一遍';
+  $('#ja').lang = 'zh-CN'; $('#ja').classList.add('mean'); $('#ja').title = '';
+  $('.home-grid .card:nth-child(2) .label').textContent = '新词';
+  for (const [c, t] of [['learn', '生词在学'], ['known', '认识'], ['fresh', '还没过']]) $('.p-' + c + ' span').textContent = t;
   $('#cijuName').textContent = '写句子';
   $('#cijuSub').textContent = '勾几课（带绿点的是出过的），把那几课的中译英句子排成 PDF。一个词四句，前三句从短到长，最后一句换个场景。';
   $('#cijuCountBox').remove();
@@ -802,8 +804,8 @@ async function cijuLoad(first){
 function cijuParts(){
   $('#parts').innerHTML = C.lessons.map(l => {
     const on = C.sel.has(l.part);
-    const ok = EN ? l.sents > 0 : l.targets > 0;
-    const tip = EN ? (ok ? `第 ${l.part} 课：${l.sents} 句${l.done ? '，出过了' : ''}` : `第 ${l.part} 课的句子还没写到`) :
+    const ok = EN || l.targets > 0;                 // 英语只列句子写好了的课
+    const tip = EN ? `第 ${l.part} 课：${l.sents} 句${l.done ? '，出过了' : ''}` :
       ok ? `第 ${l.part} 课：要练 ${l.targets} 个词${l.done ? `，出过 ${l.done} 回` : ''}` : `第 ${l.part} 课的词都标成完全会了`;
     return `<label class="part${on ? ' on' : ''}${l.done ? ' made' : ''}${ok ? '' : ' off'}" title="${tip}">` +
       `<input type="checkbox" value="${l.part}"${on ? ' checked' : ''}${ok ? '' : ' disabled'}>${l.part}</label>`;
@@ -818,7 +820,7 @@ function cijuHint(msg){
   const ls = C.lessons.filter(l => C.sel.has(l.part)).sort((a, b) => a.part - b.part);
   if (!ls.length){ h.textContent = '先勾一课。'; return; }
   if (EN){
-    h.textContent = ls.map(l => `第 ${l.part} 课 ${l.sents} 句`).join('；') + '。词会不会都印：练的是把短句往上接。';
+    h.textContent = ls.map(l => `第 ${l.part} 课 ${l.sents} 句`).join('；') + '。都是常用词，不用先背；写不出来的词圈上。';
     return;
   }
   const per = ls.map(l => {

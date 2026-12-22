@@ -100,9 +100,10 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
 英语那份（beici -lang en，单元 beici-en.service，:8098）：
   排法、按键、记录跟日语一样，换的是：词表 ~/Documents/我太想进步了🥺/英语/词句/按份拆分（表头 英文、变化 顶替 日文、假名，
   变化＝不规则动词的过去式这些，只显示不念）、进度 ~/.local/share/beici-en、声音 en-US-Chirp3-HD-Achernar。
-  卡片正面是一句中文加挖了空的英文（空里露首字母），把词填上；翻开念整句。只给一个中文词的话，「解决」solve、resolve 都对，
-  没法判会不会。一个词几句，放在 词句/卡片句/NNN.csv（序号,中文,英文,注），第一遍、两轮、每次复习轮着换，免得背的是那一句。
-  词表里「提示」是正面露出的字母（空＝一个），「区分」是翻开后显示的一句（跟长得像、意思近的词怎么分）。没有卡片句的词照旧只给中文。
+  方向反过来：看英文（自动念）想中文。卡片只管认生词，会不会用交给纸上的句子，所以大概认识就算认识。
+  过新词不按课停：认识的按一下回车就过、以后不再出现；不认识的按空格看意思，攒够 20 个（页面里的 POOL）就停下来考两轮，
+  也可以点「先学这几个」。首页「今天的生词够了」也按这 20 个算，不按 3 课算。
+  词表里「区分」是翻开后显示的一句：跟长得像、意思近的词怎么分。
   首页下面那块是「写句子」：句子事先写好放在 英语/词句/NNN.csv，这里只排版、打印，不现出题。
   两份的首页右上角可以互相跳。
 
@@ -245,20 +246,10 @@ type word struct {
 	Kana string `json:"kana,omitempty"`
 	Zh   string `json:"zh"`
 	Cat  string `json:"cat,omitempty"`
-	Say  string `json:"say,omitempty"` // 念哪几个字
-	// 下面三样只有英语那份有
-	Hint  string     `json:"hint,omitempty"` // 挖空的地方露出的字母，空＝一个
-	Tell  string     `json:"tell,omitempty"` // 翻开后的一句：跟长得像、意思近的词怎么分
-	Sents []cardSent `json:"sents,omitempty"`
-	row   int
-}
-
-// cardSent：英语卡片上的一句，【】里是要填的词。
-type cardSent struct {
-	Zh   string `json:"zh"`
-	En   string `json:"en"`
-	Note string `json:"note,omitempty"`
-	Say  string `json:"say"`
+	Say  string `json:"say,omitempty"`  // 念哪几个字
+	Tell string `json:"tell,omitempty"` // 英语：翻开后的一句，跟长得像、意思近的词怎么分
+	No   int    `json:"no"`             // 整张词表里排第几个，从 1 数
+	row  int
 }
 
 func usableZh(s string) bool { return strings.Trim(s, "/／ 　") != "" }
@@ -299,37 +290,10 @@ func loadWords(dir string) ([]word, int, error) {
 		}
 		return words[i].row < words[j].row
 	})
-	if sents := loadCardSents(filepath.Join(filepath.Dir(dir), "卡片句")); len(sents) > 0 {
-		for i := range words {
-			words[i].Sents = sents[words[i].ID]
-		}
+	for i := range words {
+		words[i].No = i + 1
 	}
 	return words, skipped, nil
-}
-
-// loadCardSents：词表目录旁边的「卡片句」（英语那份才有），按序号归好。读不懂的文件跳过，那课就只给中文词。
-func loadCardSents(dir string) map[string][]cardSent {
-	files, _ := filepath.Glob(filepath.Join(dir, "[0-9][0-9][0-9].csv"))
-	out := map[string][]cardSent{}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			log.Printf("[跳过] 卡片句 %s：%v", filepath.Base(f), err)
-			continue
-		}
-		r := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\ufeff")))
-		r.FieldsPerRecord = 4 // 序号,中文,英文,注
-		recs, err := r.ReadAll()
-		if err != nil || len(recs) == 0 {
-			log.Printf("[跳过] 卡片句 %s：%v", filepath.Base(f), err)
-			continue
-		}
-		for _, rec := range recs[1:] {
-			out[rec[0]] = append(out[rec[0]], cardSent{Zh: rec[1], En: rec[2], Note: rec[3],
-				Say: strings.NewReplacer("【", "", "】", "").Replace(rec[2])})
-		}
-	}
-	return out
 }
 
 func loadFile(path string) ([]word, int, error) {
@@ -400,8 +364,7 @@ func loadFile(path string) ([]word, int, error) {
 		if english {
 			say = strings.ReplaceAll(ja, "/", ", ")
 		}
-		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say,
-			Hint: get(rec, "提示"), Tell: get(rec, "区分"), row: i})
+		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say, Tell: get(rec, "区分"), row: i})
 	}
 	return out, skipped, nil
 }
@@ -559,6 +522,7 @@ type nextLesson struct {
 	Part int `json:"part"`
 	Left int `json:"left"` // 这课还没过的
 	Size int `json:"size"` // 这课一共几个
+	No   int `json:"no"`   // 第一个没过的词在整张词表里排第几
 }
 
 func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -580,6 +544,7 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		Next     *nextLesson `json:"next"`
 		Recent   dayStat     `json:"recent"`     // 最近 7 天（含今天）复习想起来几个、没想起来几个
 		TodayNew int         `json:"todayParts"` // 今天开了几课新课（有词是今天过第一遍的课）
+		TodayGot int         `json:"todayWords"` // 今天新学了几个词（英语按这个算够不够）
 	}{Today: t, Total: len(words), Skipped: skipped}
 	left, size := map[int]int{}, map[int]int{}
 	todayParts := map[int]bool{}
@@ -588,6 +553,9 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		st := s.state[wd.ID]
 		if st != nil && st.First == t {
 			todayParts[wd.Part] = true
+			if st.Status == stLearning {
+				out.TodayGot++
+			}
 		}
 		switch {
 		case st == nil:
@@ -609,6 +577,12 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 	for _, wd := range words { // words 按课排好了，第一个还有没过的词的课就是下一课
 		if left[wd.Part] > 0 {
 			out.Next = &nextLesson{Part: wd.Part, Left: left[wd.Part], Size: size[wd.Part]}
+			for _, w := range words {
+				if s.state[w.ID] == nil {
+					out.Next.No = w.No
+					break
+				}
+			}
 			break
 		}
 	}
@@ -624,9 +598,8 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 
 type wordOut struct {
 	word
-	Level   int `json:"level"`
-	Lapses  int `json:"lapses,omitempty"`
-	Reviews int `json:"reviews,omitempty"` // 考过几回，英语卡片靠它轮着换句子
+	Level  int `json:"level"`
+	Lapses int `json:"lapses,omitempty"`
 }
 
 func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
@@ -637,7 +610,7 @@ func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
 	out := []wordOut{}
 	for _, wd := range words {
 		if st := s.state[wd.ID]; st != nil && st.Status == stLearning && st.Due <= t {
-			out = append(out, wordOut{word: wd, Level: st.Level, Lapses: st.Lapses, Reviews: st.Reviews})
+			out = append(out, wordOut{word: wd, Level: st.Level, Lapses: st.Lapses})
 		}
 	}
 	writeJSON(w, out)
@@ -659,6 +632,16 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 		Size  int    `json:"size"`
 		Words []word `json:"words"`
 	}{Words: []word{}}
+	if *lang == "en" { // 英语不按课停：没过的词按顺序给一长串，页面攒够生词自己停
+		for _, wd := range words {
+			if s.state[wd.ID] == nil && len(out.Words) < 300 {
+				out.Words = append(out.Words, wd)
+			}
+		}
+		out.Part, out.Size = part, len(out.Words)
+		writeJSON(w, out)
+		return
+	}
 	if part == 0 {
 		writeJSON(w, out)
 		return
@@ -957,7 +940,7 @@ func readKey(path string) string {
 // GET /api/audio?t=读音 → mp3；没合好就当场合。
 func (s *server) handleAudio(w http.ResponseWriter, r *http.Request) {
 	t := strings.TrimSpace(r.URL.Query().Get("t"))
-	if t == "" || len([]rune(t)) > 200 {
+	if t == "" || len([]rune(t)) > 80 {
 		fail(w, http.StatusBadRequest, "没有字")
 		return
 	}
@@ -990,22 +973,13 @@ func (s *server) warmAudio() {
 	var todo []string
 	chars := 0
 	for _, w := range words {
-		says := []string{w.Say}
-		if len(w.Sents) > 0 { // 有卡片句的念整句
-			says = says[:0]
-			for _, st := range w.Sents {
-				says = append(says, st.Say)
-			}
+		if w.Say == "" || seen[w.Say] {
+			continue
 		}
-		for _, say := range says {
-			if say == "" || seen[say] {
-				continue
-			}
-			seen[say] = true
-			if _, err := os.Stat(s.audioPath(say)); err != nil {
-				todo = append(todo, say)
-				chars += len([]rune(say))
-			}
+		seen[w.Say] = true
+		if _, err := os.Stat(s.audioPath(w.Say)); err != nil {
+			todo = append(todo, w.Say)
+			chars += len([]rune(w.Say))
 		}
 	}
 	if len(todo) == 0 {
