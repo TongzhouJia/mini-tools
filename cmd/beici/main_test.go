@@ -189,7 +189,7 @@ func TestEnglishStream(t *testing.T) {
 		t.Fatalf("跳不过去：%d %s", rec.Code, rec.Body)
 	}
 	words, _ := s.words()
-	if u := s.unseen(words, 9); len(u) != 2 || u[0].ID != "e22" || u[1].ID != "e4" {
+	if u := unseen(words, s.state, s.from); len(u) != 2 || u[0].ID != "e22" || u[1].ID != "e4" {
 		t.Fatalf("跳到第 4 个，该先给 e22 再给 e4：%+v", u)
 	}
 	rec = httptest.NewRecorder()

@@ -48,6 +48,16 @@ func TestEnBatches(t *testing.T) {
 	if err != nil || len(bs) != 1 || bs[0].No != 1 || len(bs[0].Words) != 2 || bs[0].Words[0].En != "solve" || bs[0].Day != "2026-12-22" {
 		t.Fatalf("该只有第 1 批（solve、feed），还在攒的不算：%+v %v", bs, err)
 	}
+	// 攒来的词在 生词插队.csv 里，跟着哪批背的就算哪批；临时文件不认
+	deck := filepath.Join(cfg.Dir, "词句", "按份拆分")
+	row := "序号,份,英文,变化,中文,来源\ns001,1,throughput,,吞吐量,攒词\n"
+	os.WriteFile(filepath.Join(deck, "生词插队.csv"), []byte(row), 0o644)
+	os.WriteFile(filepath.Join(deck, "_旧的.csv"), []byte(strings.Replace(row, "throughput", "old", 1)), 0o644)
+	b, _ := os.ReadFile(cfg.Beici)
+	os.WriteFile(cfg.Beici, bytes.Replace(b, []byte(`"e9":`), []byte(`"s001":{"status":"learning","first":"2026-12-22","batch":1},"e9":`), 1), 0o644)
+	if bs, err := enBatches(); err != nil || len(bs) != 1 || len(bs[0].Words) != 3 || bs[0].Words[2].En != "throughput" {
+		t.Fatalf("攒来的 throughput 该在第 1 批里：%+v %v", bs, err)
+	}
 	cfg.Beici = filepath.Join(cfg.Dir, "没有.json")
 	if bs, err := enBatches(); err != nil || len(bs) != 0 {
 		t.Fatalf("还没有进度该是空的：%+v %v", bs, err)

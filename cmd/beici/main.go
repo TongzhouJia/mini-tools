@@ -123,8 +123,11 @@ var (
 	dataDir = flag.String("data", "~/.local/share/beici", "进度、记录、读音存这儿")
 	fakeDay = flag.String("today", "", "假装今天是这天，YYYY-MM-DD（测试用）")
 	voice   = flag.String("voice", "ja-JP-Chirp3-HD-Achernar", "念日语用的谷歌声音")
-	envFile = flag.String("env", "~/go-projects/mini-tools/.env", "谷歌语音合成的密钥文件（GOOGLE_TTS_API_KEY=…）")
+	envFile = flag.String("env", "~/go-projects/mini-tools/.env", "谷歌的密钥文件（念用 GOOGLE_TTS_API_KEY=…，攒词的翻译用 GOOGLE_TRANSLATE_API_KEY=…）")
 	warm    = flag.Bool("warm", true, "起服务后在后台把所有词的读音合好")
+	enDir   = flag.String("en-dir", "~/Documents/我太想进步了🥺/英语/词句/按份拆分", "攒词：英语的词插进哪份词表（日语那份进程用）")
+	enData  = flag.String("en-data", "~/.local/share/beici-en", "攒词：英语的进度在哪，只看不写（日语那份进程用）")
+	jaAddr  = flag.String("ja-addr", "http://127.0.0.1:8097", "攒词：日语那份在哪，页面上那块转过去问它（英语那份进程用）")
 )
 
 // applyLang：-lang en 时把没另写的开关换成英语那份的默认值。
@@ -250,8 +253,10 @@ type word struct {
 	Zh   string `json:"zh"`
 	Cat  string `json:"cat,omitempty"`
 	Say  string `json:"say,omitempty"` // 念哪几个字
-	No   int    `json:"no"`            // 整张词表里排第几个，从 1 数
-	row  int
+	No   int    `json:"no"`            // 整张词表里排第几个，从 1 数；攒来的不占号，是 0
+	// 攒来的词（来源写「攒词」）：排在新词最前面
+	Caught bool `json:"caught,omitempty"`
+	row    int
 }
 
 func usableZh(s string) bool { return strings.Trim(s, "/／ 　") != "" }
@@ -290,12 +295,28 @@ func loadWords(dir string) ([]word, int, error) {
 		if words[i].Part != words[j].Part {
 			return words[i].Part < words[j].Part
 		}
+		if words[i].Caught != words[j].Caught {
+			return words[i].Caught
+		}
 		return words[i].row < words[j].row
 	})
+	no := 0
 	for i := range words {
-		words[i].No = i + 1
+		if !words[i].Caught { // 攒来的插进来，别的词的号不能跟着变（首页「从第几个接着」存的就是号）
+			no++
+			words[i].No = no
+		}
 	}
 	return words, skipped, nil
+}
+
+// lastNo：词表里排到第几个（攒来的不算）。
+func lastNo(words []word) int {
+	n := 0
+	for _, w := range words {
+		n = max(n, w.No)
+	}
+	return n
 }
 
 func loadFile(path string) ([]word, int, error) {
@@ -366,7 +387,8 @@ func loadFile(path string) ([]word, int, error) {
 		if english {
 			say = strings.ReplaceAll(ja, "/", ", ")
 		}
-		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say, row: i})
+		out = append(out, word{ID: id, Part: part, Ja: ja, Kana: kana, Zh: zh, Cat: get(rec, "类别"), Say: say,
+			Caught: get(rec, "来源") == caughtSrc, row: i})
 	}
 	return out, skipped, nil
 }
@@ -530,7 +552,9 @@ type nextLesson struct {
 	Part int `json:"part"`
 	Left int `json:"left"` // 这课还没过的
 	Size int `json:"size"` // 这课一共几个
-	No   int `json:"no"`   // 第一个没过的词在整张词表里排第几
+	No   int `json:"no"`   // 第一个没过的词在整张词表里排第几（攒来的不算）
+	// 头几个是攒来的
+	Caught int `json:"caught,omitempty"`
 }
 
 func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -554,8 +578,8 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		TodayNew int         `json:"todayParts"` // 今天开了几课新课（有词是今天过第一遍的课）
 		TodayGot int         `json:"todayWords"` // 今天新学了几个词（英语按这个算够不够）
 		Pool     int         `json:"pool"`       // 英语：正在攒的这批有几个，还没考两轮
-	}{Today: t, Total: len(words), Skipped: skipped}
-	left, size := map[int]int{}, map[int]int{}
+	}{Today: t, Total: lastNo(words), Skipped: skipped}
+	left, size, caught := map[int]int{}, map[int]int{}, map[int]int{}
 	todayParts := map[int]bool{}
 	for _, wd := range words {
 		size[wd.Part]++
@@ -573,6 +597,9 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		case st == nil:
 			out.Fresh++
 			left[wd.Part]++
+			if wd.Caught {
+				caught[wd.Part]++
+			}
 		case st.Status == stKnown:
 			out.Known++
 		case st.Status == stDone:
@@ -588,8 +615,16 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, wd := range words { // words 按课排好了，第一个还有没过的词的课就是下一课
 		if left[wd.Part] > 0 {
-			out.Next = &nextLesson{Part: wd.Part, Left: left[wd.Part], Size: size[wd.Part]}
-			out.Next.No = s.unseen(words, 1)[0].No
+			out.Next = &nextLesson{Part: wd.Part, Left: left[wd.Part], Size: size[wd.Part], Caught: caught[wd.Part]}
+			for i, w := range unseen(words, s.state, s.from) {
+				if !w.Caught {
+					out.Next.No = w.No
+					break
+				}
+				if *lang == "en" { // 英语不按课，攒来的全在最前面
+					out.Next.Caught = i + 1
+				}
+			}
 			break
 		}
 	}
@@ -623,21 +658,21 @@ func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// unseen：没过过的词，最多 n 个。从 s.from 那个往后数，后面的没了再接上前面跳过去的。
-func (s *server) unseen(words []word, n int) []word {
-	var after, before []word
+// unseen：没过过的词，按先后。攒来的最前面；然后从第 from 个往后数，后面的没了再接上前面跳过去的。
+func unseen(words []word, state map[string]*wordState, from int) []word {
+	var caught, after, before []word
 	for _, w := range words {
-		if s.state[w.ID] != nil {
-			continue
-		}
-		if w.No >= s.from {
+		switch {
+		case state[w.ID] != nil:
+		case w.Caught:
+			caught = append(caught, w)
+		case w.No >= from:
 			after = append(after, w)
-		} else {
+		default:
 			before = append(before, w)
 		}
 	}
-	after = append(after, before...)
-	return after[:min(n, len(after))]
+	return append(append(caught, after...), before...)
 }
 
 // POST /api/from {no}：从第几个词开始过。
@@ -650,8 +685,8 @@ func (s *server) handleFrom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	words, _ := s.words()
-	if in.No < 1 || in.No > len(words) {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("一共 %d 个词，填 1～%d", len(words), len(words)))
+	if n := lastNo(words); in.No < 1 || in.No > n {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("一共 %d 个词，填 1～%d", n, n))
 		return
 	}
 	s.mu.Lock()
@@ -689,7 +724,8 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 				out.Pool = append(out.Pool, wd)
 			}
 		}
-		out.Words = append(out.Words, s.unseen(words, 300)...)
+		u := unseen(words, s.state, s.from)
+		out.Words = append(out.Words, u[:min(300, len(u))]...)
 		out.Part, out.Size = part, len(out.Words)
 		writeJSON(w, out)
 		return
@@ -980,9 +1016,9 @@ func (s *server) synth(ctx context.Context, text string) (string, error) {
 	return p, os.Rename(f.Name(), p)
 }
 
-// readKey：从 .env 里找 GOOGLE_TTS_API_KEY=…（环境变量里有就用环境变量的）。
-func readKey(path string) string {
-	if k := strings.TrimSpace(os.Getenv("GOOGLE_TTS_API_KEY")); k != "" {
+// readKey：从 .env 里找 名字=…（环境变量里有就用环境变量的）。
+func readKey(path, name string) string {
+	if k := strings.TrimSpace(os.Getenv(name)); k != "" {
 		return k
 	}
 	f, err := os.Open(path)
@@ -994,7 +1030,7 @@ func readKey(path string) string {
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		line = strings.TrimPrefix(line, "export ")
-		if k, ok := strings.CutPrefix(line, "GOOGLE_TTS_API_KEY="); ok {
+		if k, ok := strings.CutPrefix(line, name+"="); ok {
 			return strings.Trim(strings.TrimSpace(k), `"'`)
 		}
 	}
@@ -1150,7 +1186,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
@@ -1169,7 +1205,7 @@ func main() {
 		}
 	}
 
-	s := &server{dir: expand(*wordDir), data: expand(*dataDir), ttsKey: readKey(expand(*envFile))}
+	s := &server{dir: expand(*wordDir), data: expand(*dataDir), ttsKey: readKey(expand(*envFile), "GOOGLE_TTS_API_KEY")}
 	if err := os.MkdirAll(filepath.Join(s.data, "audio"), 0o755); err != nil {
 		log.Fatalf("建不了数据目录：%v", err)
 	}
@@ -1201,8 +1237,20 @@ func main() {
 		cc.Data = filepath.Join(s.data, "work")
 		ciju.RegisterEn(mux, cc)
 		page = bytes.Replace(page, []byte("const LANG = 'ja';"), []byte("const LANG = 'en';"), 1)
+		if err := zanciProxy(mux, *jaAddr); err != nil {
+			log.Fatalf("-ja-addr 不对：%v", err)
+		}
 	} else {
 		ciju.Register(mux, cc)
+		if z, err := newZanci(s, expand(*enDir), expand(*enData)); err != nil { // 攒词坏了不耽误背
+			log.Printf("攒词没起来：%v", err)
+			mux.HandleFunc("/api/zanci/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusInternalServerError, err.Error()) })
+			mux.HandleFunc("/api/zanci", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusInternalServerError, err.Error()) })
+		} else {
+			z.register(mux)
+			go z.nightly()
+			go keepWarm()
+		}
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {

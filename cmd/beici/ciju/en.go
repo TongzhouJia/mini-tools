@@ -86,10 +86,13 @@ func enBatches() ([]enBatch, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, fmt.Errorf("背单词的进度读不懂：%v", err)
 	}
-	files, _ := filepath.Glob(filepath.Join(cfg.Dir, "词句", "按份拆分", "[0-9][0-9][0-9].csv"))
+	files, _ := filepath.Glob(filepath.Join(cfg.Dir, "词句", "按份拆分", "*.csv")) // 连 生词插队.csv（攒来的词）一起，跟背单词读的一样
 	sort.Strings(files)
 	by := map[int]*enBatch{}
 	for _, f := range files {
+		if strings.ContainsAny(filepath.Base(f)[:1], "._") {
+			continue
+		}
 		rows, err := readCSV(f)
 		if err != nil {
 			continue
