@@ -156,6 +156,10 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .chip .cj{font-weight:800;font-size:19px}
 .chip .ck{color:var(--sub);font-size:14px;margin-left:6px}
 .chip .cz{display:block;color:var(--sub);font-size:14px;margin-top:2px}
+.hard-box{margin-top:22px;padding:4px 18px 16px;border-radius:20px;background:#fff1f0;border:1px solid #ffd3cd}
+.hard-box .chips-title{color:var(--coral2);margin-top:14px}
+.hard-box .chip{background:#fff;border-color:#ffd3cd}
+.hard-note{color:var(--sub);font-size:14.5px;margin-top:12px;line-height:1.6}
 .sum-note{color:var(--sub);font-size:16px;margin-top:18px;line-height:1.6}
 .sum-btns{max-width:760px;margin:16px auto 0;display:grid;gap:12px}
 
@@ -376,6 +380,11 @@ a.pdf:hover{text-decoration:underline}
   <div class="card done-card">
     <div class="done-title" id="sumTitle"></div>
     <div class="sum-grid" id="sumGrid"></div>
+    <div class="hard-box" id="sumHardBox" hidden>
+      <div class="chips-title" id="sumHardTitle"></div>
+      <div class="chips" id="sumHard"></div>
+      <div class="hard-note" id="sumHardNote"></div>
+    </div>
     <div id="sumChipsBox" hidden>
       <div class="chips-title" id="sumChipsTitle"></div>
       <div class="chips" id="sumChips"></div>
@@ -772,6 +781,8 @@ async function summary(){
   $('#sumChipsBox').hidden = !chips.length;
   $('#sumChipsTitle').textContent = chipsTitle;
   $('#sumChips').innerHTML = chips.map(chip).join('');
+  $('#sumHardBox').hidden = true;
+  if (!EN && S.mode === 'review') sumHard(chips);
   $('#sumUndo').hidden = !S.undo;
   $('#sumNext').hidden = $('#sumCiju').hidden = true;
   if (EN && S.mode === 'lesson' && S.learn.length) sumCiju(S.learn.length);
@@ -780,6 +791,29 @@ async function summary(){
   if (H.due > 0){ nb.innerHTML = '去复习（' + H.due + ' 个） <kbd>回车</kbd>'; nb.onclick = startReview; nb.hidden = false; }
   else if (H.next && !enoughToday()){ nb.innerHTML = (EN ? '接着过新词' : (S.mode === 'lesson' ? '再学一课：' : '学新课：') + '第 ' + H.next.part + ' 课') + ' <kbd>回车</kbd>'; nb.onclick = startLesson; nb.hidden = false; }
   else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + (EN ? '今天的新词够了。' : '今天的 ' + DAILY + ' 课学完了，接着去写句子吧。'); }
+}
+
+// 日语：复习完，顽固的单独拎出来列在最上面，放进 Google Tasks（手机上没事看两眼）；别的没想起来的照旧列在下面。
+async function sumHard(bad){
+  const mine = S, here = () => S === mine && !$('#summary').hidden;
+  let h;
+  try { h = await api('/api/hard'); } catch(e){ return; }   // 没开这个（-tasks-list 写空）就跟原来一样
+  if (!here()) return;
+  const ids = new Set(h.words.map(w => w.id)), rest = bad.filter(w => !ids.has(w.id));
+  $('#sumHardTitle').textContent = '顽固的（栽满 ' + h.lapses + ' 回，这回还是没想起来）';
+  $('#sumHard').innerHTML = h.words.map(chip).join('');
+  $('#sumHardBox').hidden = !h.words.length;
+  $('#sumChips').innerHTML = rest.map(chip).join('');
+  $('#sumChipsBox').hidden = !rest.length;
+  const note = $('#sumHardNote'), list = 'Tasks 的「' + h.list + '」';
+  note.textContent = '正在放进 ' + list + '…';
+  try {
+    const r = await api('/api/hard', {});   // 一个都没有也要对一遍：想起来了的得替他勾掉
+    const did = [r.added && '新放进去 ' + r.added + ' 个', r.closed && '想起来的 ' + r.closed + ' 个勾掉了'].filter(Boolean);
+    if (here()) note.textContent = list + '里现在有 ' + r.open + ' 个' + (did.length ? '：' + did.join('，') : '，跟上回一样') + '。';
+  } catch(e){
+    if (here()) note.textContent = '没放进去：' + e.message + '。过十分钟它自己再试。';
+  }
 }
 
 // 英语：刚考完的这一批，当场就能拿去出句子。只认鼠标点，不给回车：考完那几下回车容易连着按出去。

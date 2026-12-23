@@ -96,6 +96,7 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
     state.json       每个词的状态（完全会／在学的哪一格、哪天考／毕业）和每天复习想起来几个。坏了服务就不起，免得把进度覆盖掉。
     记录/日期.csv    每点一下记一行：时间、序号、课、日文、中文、哪一步、结果、之前、之后、下回哪天。
     audio/           念日语的 mp3，一个读音一个。
+    顽固词.json      放进 Tasks 的是哪几条（只有日语那份有，见下面「顽固词」）。
 
 英语那份（beici -lang en，单元 beici-en.service，:8098）：
   排法、按键、记录跟日语一样，换的是：词表 ~/Documents/我太想进步了🥺/英语/词句/按份拆分（表头 英文、变化 顶替 日文、假名，
@@ -128,6 +129,7 @@ var (
 	enDir   = flag.String("en-dir", "~/Documents/我太想进步了🥺/英语/词句/按份拆分", "攒词：英语的词插进哪份词表（日语那份进程用）")
 	enData  = flag.String("en-data", "~/.local/share/beici-en", "攒词：英语的进度在哪，只看不写（日语那份进程用）")
 	jaAddr  = flag.String("ja-addr", "http://127.0.0.1:8097", "攒词：日语那份在哪，页面上那块转过去问它（英语那份进程用）")
+	tasksTo = flag.String("tasks-list", "日语", "顽固词放进 Google Tasks 的哪个列表；写空就不放（英语那份不放）")
 )
 
 // applyLang：-lang en 时把没另写的开关换成英语那份的默认值。
@@ -145,6 +147,8 @@ func applyLang() error {
 		"dir":   "~/Documents/我太想进步了🥺/英语/词句/按份拆分",
 		"data":  "~/.local/share/beici-en",
 		"voice": "en-US-Chirp3-HD-Achernar",
+
+		"tasks-list": "",
 	} {
 		if !set[name] {
 			if err := flag.Set(name, v); err != nil {
@@ -412,6 +416,7 @@ type server struct {
 	sealed    int        // 英语：考过两轮的最后一批是第几批；正在攒的是 sealed+1
 	last      *undoEntry // 只记最近一下改了状态的（第一遍、复习）；当天两轮和「再看一次」不改状态
 	ttsKey    string     // 谷歌语音合成的密钥；空的就不念
+	hard      *hard      // 顽固词放进 Tasks；nil＝不放
 }
 
 func (s *server) statePath() string { return filepath.Join(s.data, "state.json") }
@@ -874,6 +879,9 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	s.last = &undoEntry{ID: in.ID, Prev: prev, Review: true, OK: in.OK, Day: t}
 	s.logLine(wd, stepName, result, prev, &ns)
+	if s.hard != nil {
+		s.hard.later(s.hard.idle)
+	}
 	writeJSON(w, ns)
 }
 
@@ -925,6 +933,9 @@ func (s *server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	}
 	if wd, ok := s.find(in.ID); ok {
 		s.logLine(wd, "撤销", "", cur, s.state[in.ID])
+	}
+	if u.Review && s.hard != nil {
+		s.hard.later(s.hard.idle)
 	}
 	s.last = nil
 	writeJSON(w, map[string]bool{"ok": true})
@@ -1186,7 +1197,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", hardHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
@@ -1228,6 +1239,11 @@ func main() {
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/undo", s.handleUndo)
 	mux.HandleFunc("/api/audio", s.handleAudio)
+	if *tasksTo != "" {
+		s.hard = newHard(s, *tasksTo)
+		mux.HandleFunc("/api/hard", s.hard.handle)
+		s.hard.later(20 * time.Second) // 上回没放成就停了的，补上
+	}
 	// 词句加量／写句子：日语（英语）目录＝按份拆分往上两层；「完全会」直接读背单词自己的进度文件
 	cc := ciju.Defaults()
 	cc.Dir = filepath.Dir(filepath.Dir(s.dir))
