@@ -120,7 +120,7 @@ func (f *field) fake(z *zanci) {
 		}
 		return "译" + lang + ":" + text, nil
 	}
-	z.pop = func(title, body string, long bool) { f.pops = append(f.pops, title+"｜"+body) }
+	z.pop = func(title, body string) { f.pops = append(f.pops, title+"｜"+body) }
 }
 
 func en1(base, forms, zh string) aiItem {
@@ -316,7 +316,7 @@ func TestZanciPopup(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	p := &popup{}
-	p.show("a<b", "x & <y>", false)
+	p.show("a<b", "x & <y>")
 	b, _ := os.ReadFile(log)
 	want := "-a 攒词 -u critical -e -p -- a<b x &amp; &lt;y&gt;\n-a 攒词 -u normal -e -p -r 7 -- a<b x &amp; &lt;y&gt;\n"
 	if string(b) != want {

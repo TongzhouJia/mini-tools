@@ -135,7 +135,7 @@ type zanci struct {
 	// 往外伸手的几样，测试里换成假的
 	ai  func(ctx context.Context, model, prompt string, schema m, out any) error
 	tr  func(ctx context.Context, text, lang string) (string, error)
-	pop func(title, body string, long bool)
+	pop func(title, body string)
 }
 
 func newZanci(s *server, enDir, enData string) (*zanci, error) {
@@ -323,7 +323,7 @@ func (z *zanci) look(text string) {
 		stale := z.seq != seq
 		z.mu.Unlock()
 		if !stale { // 翻译慢了，他已经又按了一个：别拿旧的盖新的
-			z.pop(title, body, note != "")
+			z.pop(title, body)
 		}
 	}
 	if lang == "zh" || lang == "" {
@@ -470,16 +470,16 @@ type popup struct {
 }
 
 // show：GNOME 平时一条通知只露一行，全屏时还不弹。所以先按「紧急」弹出来（整段展开、全屏也出），
-// 马上再按普通的发一遍同一条：几秒后自己收，鼠标停在上面就不收。长的晚一点再改回普通，多留一会儿好读完。
+// 马上再按普通的发一遍同一条：四秒后自己收，鼠标停在上面就不收。一行放不下的晚一点再改回普通，多留一会儿好读完。
 // 临时的（transient），收了就没了，不留在通知列表里。
-func (p *popup) show(title, body string, long bool) {
+func (p *popup) show(title, body string) {
 	p.mu.Lock()
 	p.n++
 	n := p.n
 	p.send("critical", title, body)
 	p.mu.Unlock()
-	if long {
-		time.Sleep(min(time.Duration(utf8.RuneCountInString(body))*100*time.Millisecond, 12*time.Second))
+	if n := utf8.RuneCountInString(body); n > 30 {
+		time.Sleep(min(time.Duration(n)*100*time.Millisecond, 12*time.Second))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
