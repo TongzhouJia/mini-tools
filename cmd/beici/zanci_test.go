@@ -242,13 +242,24 @@ func TestZanciLook(t *testing.T) {
 	if l := f.list(); len(l.Looks) != 3 || l.Looks[0].Zh != "译en:throughput" {
 		t.Fatalf("再按一下该补上中文：%+v", l.Looks)
 	}
+	tr := f.z.tr
+	f.z.tr = func(_ context.Context, text, _ string) (string, error) { return text, nil }
+	f.z.look("kubelet") // 翻出来还是它自己
+	if got := f.pops[len(f.pops)-1]; got != "kubelet｜谷歌也没翻出来，词记下了" || f.list().Looks[0].Zh != "" {
+		t.Fatalf("没翻出来该说一声：%s", got)
+	}
+	f.z.look("重要") // 日语跟中文一个写法的，不是没翻出来
+	if got := f.pops[len(f.pops)-1]; got != "重要｜重要" {
+		t.Fatalf("重要 就是 重要：%s", got)
+	}
+	f.z.tr = tr
 	*fakeDay = "2026-12-24"
 	f.z.look("mitigated") // 换了一天，又是新的一笔
-	if l := f.list(); len(l.Looks) != 1 || l.Wait != 3 {
-		t.Fatalf("第二天：今天 1 个、等着整理 3 个，得到 %d、%d", len(l.Looks), l.Wait)
+	if l := f.list(); len(l.Looks) != 1 || l.Wait != 5 {
+		t.Fatalf("第二天：今天 1 个、等着整理 5 个，得到 %d、%d", len(l.Looks), l.Wait)
 	}
 	again, err := newZanci(f.s, f.z.enDir, filepath.Dir(f.z.enState)) // 重启还在
-	if err != nil || len(again.d.Looks) != 4 {
+	if err != nil || len(again.d.Looks) != 6 {
 		t.Fatalf("重启丢了：%v %+v", err, again)
 	}
 }

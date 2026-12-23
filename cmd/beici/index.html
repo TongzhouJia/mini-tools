@@ -980,8 +980,11 @@ const zcWhy = {'是哪个': '是哪个？', '看不出是什么词': '看不出�
 
 async function zcLoad(){
   let d;
-  try { d = await api('/api/zanci'); } catch(e){ zcMsg = e.message; zcHint(true); return; }
+  try { d = await api('/api/zanci'); } catch(e){ $('#zcHint').textContent = e.message; $('#zcHint').classList.add('bad'); return; }
+  if (ZC.wait && !d.wait) loadHome();          // 刚整理完，下一课里多了词
   ZC = d;
+  clearTimeout(zcLoad.timer);
+  if (d.wait) zcLoad.timer = setTimeout(() => { if (!$('#home').hidden && !zcBusy) zcLoad(); }, 5000);   // 正在整理，过几秒再看
   $('#zcAsks').hidden = !d.asks.length;
   $('#zcAsks').innerHTML = '<div class="label">拿不准的，点一下就进</div>' + d.asks.map(it =>
     `<div class="zc-ask"><b lang="${zcLang(it.lang)}">${esc(it.in)}</b><span class="zc-why">${esc(zcWhy[it.why] || it.why)}</span>` +
@@ -1025,7 +1028,7 @@ async function zcPaste(){
     box.value = '';
     zcMsg = [n.in ? `收了 ${n.in} 个` : '', n.ask ? `${n.ask} 个拿不准，在上面等你点` : '', n.skip ? `${n.skip} 个没收` : ''].filter(Boolean).join('，') || '没挑出英语、日语的词';
     zcMsg += '。';
-  } catch(e){ zcMsg = e.message + '。字还在框里，过会儿再按一次。'; bad = true; }
+  } catch(e){ zcMsg = e.message + (/^(没收进去|连不上)/.test(e.message) ? '。字还在框里，过会儿再按一次。' : '。'); bad = true; }
   zcBusy = false; $('#zcGo').disabled = box.readOnly = false; $('#zcGoText').textContent = '收进去';
   await zcLoad(); zcHint(bad);
   loadHome();

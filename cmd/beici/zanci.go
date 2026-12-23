@@ -355,7 +355,11 @@ func (z *zanci) look(text string) {
 		return
 	}
 	if l != nil {
-		zh = strings.TrimRight(zh, "。") // 一个词它也当一句话翻
+		zh = strings.TrimRight(zh, "。")                  // 一个词它也当一句话翻
+		if lang == "en" && strings.EqualFold(zh, text) { // kubelet → kubelet；日语不算，重要、安全 中文就是这么写
+			show("谷歌也没翻出来，词记下了")
+			return
+		}
 		z.mu.Lock()
 		l.Zh = zh
 		if err := z.save(); err != nil {
