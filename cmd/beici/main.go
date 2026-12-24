@@ -130,6 +130,7 @@ var (
 	enData  = flag.String("en-data", "~/.local/share/beici-en", "攒词：英语的进度在哪，只看不写（日语那份进程用）")
 	jaAddr  = flag.String("ja-addr", "http://127.0.0.1:8097", "攒词：日语那份在哪，页面上那块转过去问它（英语那份进程用）")
 	tasksTo = flag.String("tasks-list", "日语", "顽固词放进 Google Tasks 的哪个列表；写空就不放（英语那份不放）")
+	phoneAt = flag.String("phone", "http://192.168.1.92:8093", "手机上「语音剪贴板」听着的地址：列表动了叫它的单词小组件来拿；写空就不叫")
 )
 
 // applyLang：-lang en 时把没另写的开关换成英语那份的默认值。
@@ -1197,7 +1198,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", hardHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
@@ -1242,6 +1243,9 @@ func main() {
 	if *tasksTo != "" {
 		s.hard = newHard(s, *tasksTo)
 		mux.HandleFunc("/api/hard", s.hard.handle)
+		ph := &phone{h: s.hard, url: *phoneAt}
+		s.hard.changed = ph.changed
+		ph.register(mux)
 		s.hard.later(20 * time.Second) // 上回没放成就停了的，补上
 	}
 	// 词句加量／写句子：日语（英语）目录＝按份拆分往上两层；「完全会」直接读背单词自己的进度文件

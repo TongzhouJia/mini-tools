@@ -79,6 +79,8 @@ type hard struct {
 	run  func(ctx context.Context, args ...string) ([]byte, error) // 调 gtasks
 	idle time.Duration
 
+	changed func() // 列表动过了（放了新的、勾了旧的），告诉手机小组件；没有就是 nil
+
 	mu sync.Mutex // 一回只对一遍
 
 	tm    sync.Mutex
@@ -252,6 +254,9 @@ func (h *hard) syncOrRetry() (hardResult, error) {
 		}
 		if res.Added+res.Closed > 0 {
 			log.Printf("顽固词：放进「%s」%d 个，勾掉 %d 个，现在没勾的 %d 个", h.list, res.Added, res.Closed, res.Open)
+			if h.changed != nil {
+				go h.changed()
+			}
 		}
 		return res, nil
 	}
