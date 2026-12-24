@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"mime"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +15,11 @@ import (
 	"time"
 )
 
-// 别的设备传上来的图片，顺手放进这台电脑的剪贴板：传到中转站大多就是为了在电脑上粘。
-// 文件照样留在列表里。电脑自己传上来的不动剪贴板——那是要给手机的。
+// Pixel 传上来的图片，顺手放进这台电脑的剪贴板：传到中转站大多就是为了在电脑上粘。
+// 文件照样留在列表里。别的都不动剪贴板：电脑自己传的是要给手机的，华为那台他说压根不用（2026-12-24）。
+
+// clipFrom：哪台传的图才放（-clip-from）。Pixel 在家里两个 Wi-Fi 上都设了固定地址。
+var clipFrom = "192.168.1.92"
 
 //go:embed x11image.py
 var x11imagePy string
@@ -70,32 +72,11 @@ func isImage(it Item) bool {
 	return strings.HasPrefix(m, "image/")
 }
 
-// fromHere：是不是这台电脑自己传的（127.0.0.1，或者用自己的局域网地址打开页面）。
-func fromHere(ip string) bool {
-	p := net.ParseIP(ip)
-	if p == nil {
-		return false
-	}
-	if p.IsLoopback() {
-		return true
-	}
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return false
-	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(p) {
-			return true
-		}
-	}
-	return false
-}
-
-// uploadToClipboard：这一趟传上来的里头最后那张图放进剪贴板。返回放进去的文件名；没图、或者是电脑自己传的返回空。
+// uploadToClipboard：Pixel 这一趟传上来的里头，最后那张图放进剪贴板。返回放进去的文件名；没图、不是它传的返回空。
 func uploadToClipboard(saved []Item) (string, error) {
 	for i := len(saved) - 1; i >= 0; i-- {
 		it := saved[i]
-		if !isImage(it) || fromHere(it.From) {
+		if it.From != clipFrom || !isImage(it) {
 			continue
 		}
 		start := time.Now()

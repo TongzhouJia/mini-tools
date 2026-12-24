@@ -73,7 +73,7 @@ try:
         raise RuntimeError("X11 没把 CLIPBOARD 给我")
     Gdk.Display.get_default().sync()
 except BaseException as e:
-    os.write(w, (str(e) or type(e).__name__).encode()[:4000])
+    os.write(w, " ".join((str(e) or type(e).__name__).split()).encode()[:4000])  # 压成一行：那边只取最后一行
     os._exit(1)
 
 os.write(w, b"ok")

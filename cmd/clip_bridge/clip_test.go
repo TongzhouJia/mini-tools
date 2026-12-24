@@ -24,23 +24,12 @@ func TestIsImage(t *testing.T) {
 	}
 }
 
-func TestFromHere(t *testing.T) {
-	for ip, want := range map[string]bool{"127.0.0.1": true, "::1": true, "192.168.1.92": false, "": false} {
-		if got := fromHere(ip); got != want {
-			t.Errorf("%q：得到 %v", ip, got)
-		}
-	}
-	for _, ip := range lanIPs() {
-		if !fromHere(ip) {
-			t.Errorf("%s 是自己的地址", ip)
-		}
-	}
-}
-
-// 电脑自己传的、没有图的，都不碰剪贴板。
+// 不是 Pixel 传的（电脑自己、华为）、没有图的，都不碰剪贴板。
 func TestUploadToClipboardLeavesAlone(t *testing.T) {
 	for _, items := range [][]Item{
 		{{Type: "file", Name: "a.png", Mime: "image/png", From: "127.0.0.1"}},
+		{{Type: "file", Name: "a.png", Mime: "image/png", From: "192.168.1.91"}},
+		{{Type: "file", Name: "a.jpg", Mime: "image/jpeg", From: "192.168.1.12"}},
 		{{Type: "file", Name: "a.pdf", Mime: "application/pdf", From: "192.168.1.92"}},
 		nil,
 	} {
