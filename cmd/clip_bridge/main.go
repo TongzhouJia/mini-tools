@@ -59,8 +59,17 @@ func main() {
 	local := flag.Bool("local", false, "只监听 127.0.0.1（手机就连不上了，仅本机自用时才加）")
 	mailTo := flag.String("to", "", "发邮件时的收件人，留空 = 发给自己")
 	ttl := flag.Duration("ttl", keepFor, "传上来多久以后自动删（跟点「删除」一样，文件一起删），0 = 永不删")
+	copyFile := flag.String("copy", "", "把这个图片文件放进电脑剪贴板就退出，不起服务（给别的脚本用）")
 	flag.Usage = usage
 	flag.Parse()
+
+	if *copyFile != "" {
+		if err := copyImage(*copyFile); err != nil {
+			fmt.Fprintln(os.Stderr, "图片没放进剪贴板：", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	dataDir = *dir
 	keepFor = *ttl
@@ -129,6 +138,8 @@ func usage() {
 干什么:
   起一个局域网网页，手机和电脑打开同一个地址，就能互相丢文件和文字。
   每条内容都能一键复制、下载，或者直接当邮件发给自己（走 gmail-send）。
+  手机传上来的图片会顺手放进电脑剪贴板，电脑上直接 Ctrl+V；一趟传好几张，剪贴板里是最后那张。
+  列表里照样有。电脑自己传的不动剪贴板。
   「明天发邮件」：点完 3–5 小时后随机发一封，第二天早上 5–6 点再发一封，
   主题是「复习 1/2：…」「复习 2/2：…」，拿来第二天复习用。
   「明早」：文字框里的话记成一条，第二天早上第一次碰电脑键盘时，morning-mail 把攒下的
@@ -141,6 +152,7 @@ func usage() {
   clip_bridge -to a@b.com    发邮件时寄给别人，默认发给自己
   clip_bridge -data ~/xxx    换数据目录
   clip_bridge -ttl 48h       传上来多久以后自动删，默认 24h，0 = 永不删
+  clip_bridge -copy 图.jpg   把这张图放进电脑剪贴板就退出，不起服务（小键盘「.」从手机拉图用的就是它）
 
 手机怎么连:
   电脑上打开页面，点右上角「二维码」，手机扫。要在同一个 Wi-Fi 下。
@@ -158,6 +170,7 @@ func usage() {
 
 依赖什么:
   发邮件要 gmail-send（~/.local/bin/gmail-send）。没装也能用，只是邮件按钮会报错。
+  图片进剪贴板要系统自带的 python3 加 GTK3（Ubuntu 桌面本来就有）。
   其余全是标准库 + 一个二维码库，不需要 sudo。
 
 有哪些坑:
@@ -171,6 +184,7 @@ func usage() {
     那个早上。第一封落在半夜 0–6 点的话，第二封挪到再下一个早上（醒来别看到两封）。
     同一条点第二次不会重排。发不出去会一直重试，连着失败 3 次页面顶上冒红字。
   - 大文件是边收边落盘的，不占内存；但浏览器标签页别中途关。
+  - 剪贴板里的图由一个后台进程守着，服务单元要 KillMode=process，不然重启服务剪贴板就空了。
 
 `)
 }
@@ -502,7 +516,13 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "没收到文件")
 		return
 	}
-	writeJSON(w, map[string]any{"items": saved})
+	res := map[string]any{"items": saved}
+	if name, err := uploadToClipboard(saved); err != nil {
+		res["clipErr"] = err.Error() // 文件已经存好了，剪贴板没成不算上传失败
+	} else if name != "" {
+		res["clip"] = name
+	}
+	writeJSON(w, res)
 }
 
 func handleFile(w http.ResponseWriter, r *http.Request) {
