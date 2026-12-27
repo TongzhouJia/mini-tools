@@ -98,6 +98,7 @@ func main() {
 	mux.HandleFunc("/api/reminders", handleReminders)
 	mux.HandleFunc("/api/lan", handleLAN(*port))
 	mux.HandleFunc("/api/qr", handleQR)
+	mux.HandleFunc("/api/lamp", handleLamp)
 
 	host := "0.0.0.0"
 	if *local {
