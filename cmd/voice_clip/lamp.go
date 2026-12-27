@@ -75,12 +75,12 @@ func handleLamp(w http.ResponseWriter, r *http.Request) {
 func lampCut() (int, string) {
 	for _, h := range []string{lampSS, lampHS} {
 		if _, err := os.Stat(h + "/device"); err == nil { // 插着 U 盘之类的，断电会丢数据
-			return 409, "口上不是灯"
+			return 409, "那个口上插着别的东西，怕丢数据，没敢断电"
 		}
 	}
 	if !lampSSOff.Load() {
 		if _, err := os.Stat(lampSS + "/disable"); err != nil {
-			return 503, "3.0 那半边没起来，灯断不了电，电脑关机重开才行"
+			return 503, "电脑得关机再开一回，灯那个口才断得了电"
 		}
 		if err := lampPower(lampSS, false); err != nil {
 			return 500, "3.0 那半边没断成：" + err.Error()
