@@ -51,10 +51,11 @@
   .wheel i{position:absolute;width:24px;height:24px;margin:-12px;border-radius:50%;border:3px solid #fff;
            background:var(--k);box-shadow:0 0 0 1.5px #0007,0 2px 6px #0005;pointer-events:none}
   .kbd h2{margin:0 0 12px;font-size:20px;font-weight:650;color:var(--fg)}
-  .sws{display:grid;grid-template-columns:repeat(5,46px);gap:12px}
-  .sws button{width:46px;height:46px;padding:0;border-radius:50%;border:1px solid #0003}
+  .kbd>div:last-child{flex:1}
+  .sws{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+  .sws button{height:56px;padding:0;border-radius:16px;border:1px solid #0003}
   .sws button.on{outline:3px solid var(--fg);outline-offset:2px}
-  @media (max-width:480px){.kbd{gap:16px;padding:14px}.wheel{width:132px;height:132px}.sws{grid-template-columns:repeat(4,34px);gap:9px}.sws button{width:34px;height:34px}}
+  @media (max-width:480px){.kbd{gap:16px;padding:14px}.wheel{width:132px;height:132px}.sws{gap:7px}.sws button{height:38px;border-radius:10px}}
   #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#000c;color:#fff;
          padding:9px 16px;border-radius:99px;font-size:14px;opacity:0;transition:opacity .2s;
          pointer-events:none;z-index:9;max-width:90vw;text-align:center}
