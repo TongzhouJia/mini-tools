@@ -62,17 +62,8 @@ func main() {
 	install := flag.Bool("install", false, "给配置里 auto=true 的服务装 systemd 用户单元并设为开机自启")
 	uninstall := flag.Bool("uninstall", false, "撤掉 hub 装过的那些单元")
 	status := flag.Bool("status", false, "在终端列一下每个服务现在活没活")
-	kbd := flag.Bool("kbd", false, "照上次选的颜色把键盘灯再设一次（登录时用）")
 	flag.Usage = usage
 	flag.Parse()
-
-	if *kbd {
-		if err := reapplyKbd(); err != nil {
-			fmt.Fprintln(os.Stderr, "键盘灯没设上：", err)
-			os.Exit(1)
-		}
-		return
-	}
 
 	cfgPath = *confFlag
 	if err := loadConfig(); err != nil {
@@ -97,7 +88,6 @@ func main() {
 	mux.HandleFunc("/api/services", handleServices)
 	mux.HandleFunc("/api/action", handleAction)
 	mux.HandleFunc("/api/reload", handleReload)
-	mux.HandleFunc("/api/kbd", handleKbd)
 
 	host := "0.0.0.0"
 	if *local {
@@ -128,14 +118,12 @@ func usage() {
 干什么:
   一个页面列出本机所有自建的网页服务（lexica、jp_reader、pdf_reader、clip_bridge…），
   显示每个活没活着，点一下就打开。还能一键把它们全设成开机自动启动。
-  页面顶上有块调色盘，点一下换笔记本键盘灯的颜色（静止不闪）。
 
 怎么调:
   hub                起页面，默认 :8090，监听 0.0.0.0（手机也能开）
   hub -install       给配置里 auto=true 的服务装 systemd 用户单元 + 开机自启 + 立刻启动
   hub -uninstall     撤掉 hub 装过的单元（不动你自己手装的那些）
   hub -status        终端里列一下谁活着
-  hub -kbd           照上次选的颜色把键盘灯再设一次（kbd-static.service 登录时跑）
   hub -port 9000     换端口
   hub -local         只监听本机
   hub -config 路径   换配置文件
@@ -147,7 +135,7 @@ func usage() {
       sudo loginctl enable-linger $USER
 
 依赖什么:
-  systemctl（-install/启停按钮要用）、asusctl（键盘灯要用）。只看页面、只点链接的话什么都不需要。
+  systemctl（-install/启停按钮要用）。只看页面、只点链接的话什么都不需要。
 
 有哪些坑:
   - 页面上的链接用的是你当前访问 hub 的主机名。手机打开 hub 没问题，但只有

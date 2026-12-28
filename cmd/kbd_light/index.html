@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>键盘灯</title>
+<style>
+  *{box-sizing:border-box}
+  body{--k:#ffb46b;margin:0;height:100dvh;padding:5vmin;display:flex;align-items:center;justify-content:center;gap:6vmin;
+       background:color-mix(in srgb,var(--k) 24%,#fff);transition:background .2s;font-family:"Noto Sans CJK SC",sans-serif}
+  .wheel{position:relative;width:min(80vh,46vw);aspect-ratio:1;flex:none;border-radius:50%;cursor:crosshair;touch-action:none;
+         background:radial-gradient(closest-side,#fff,#fff0),conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red);box-shadow:0 1vmin 5vmin #0002}
+  .wheel i{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;border:5px solid #fff;
+           background:var(--k);box-shadow:0 0 0 2px #0007,0 3px 10px #0005;pointer-events:none}
+  #sws{flex:1;max-width:640px;height:min(80vh,46vw);display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr;gap:2vmin}
+  #sws button{font:600 clamp(18px,1.8vw,28px) inherit;font-family:inherit;border:1px solid #0002;border-radius:22px;cursor:pointer;color:#fff}
+  #sws button.dark{color:#222}
+  #sws button.on{outline:5px solid #222;outline-offset:3px}
+  #sws button:focus-visible{outline:3px dashed #222;outline-offset:3px}
+  #err{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:10px 20px;border-radius:12px}
+  #err:empty{display:none}
+  @media (max-width:700px){body{flex-direction:column;height:auto;min-height:100dvh}.wheel{width:80vw}#sws{width:100%;height:60vh}}
+</style>
+<body>
+<div class="wheel" id="wheel"><i></i></div>
+<div id="sws"></div>
+<div id="err" role="alert"></div>
+<script>
+// 圆盘上点或拖，越靠中间越白；右边是现成的颜色
+const presets = {暖白:'ffb46b',白:'ffffff',红:'ff0000',橙:'ff5a00',黄:'ffc800',绿:'00ff00',青:'00ffc8',蓝:'0050ff',紫:'8c00ff',粉:'ff3296'};
+const $ = s => document.querySelector(s), wheel = $('#wheel'), sws = $('#sws');
+function toHex(h, s){  // 亮度固定拉满：灯的明暗由键盘自己那几档管
+  const f = n => { const k=(n+h/60)%6; return Math.round(255*(1-s*Math.max(0,Math.min(k,4-k,1)))).toString(16).padStart(2,'0'); };
+  return f(5)+f(3)+f(1);
+}
+function toHS(hex){
+  const [r,g,b] = [0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)/255), mx=Math.max(r,g,b), d=mx-Math.min(r,g,b);
+  if(!d) return [0,0];
+  const h = mx===r ? (g-b)/d : mx===g ? 2+(b-r)/d : 4+(r-g)/d;
+  return [(h*60+360)%360, d/mx];
+}
+function show(hex){
+  document.body.style.setProperty('--k', '#'+hex);
+  const [h,s] = toHS(hex), a = h*Math.PI/180, dot = wheel.firstElementChild;
+  dot.style.left = 50+50*s*Math.sin(a)+'%'; dot.style.top = 50-50*s*Math.cos(a)+'%';
+  for(const b of sws.children) b.classList.toggle('on', b.dataset.c===hex);
+}
+async function api(body){
+  const r = await fetch('/api/kbd', body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j = await r.json();
+  if(!r.ok) throw new Error(j.error);
+  return j;
+}
+let next = null, busy = false;
+async function set(hex){  // 拖得快时只发最后那个颜色
+  show(hex); next = hex;
+  if(busy) return;
+  busy = true;
+  try{ while(next){ const c = next; next = null; await api({color:c}); } $('#err').textContent = ''; }
+  catch(e){ next = null; $('#err').textContent = '没换上：'+e.message; }
+  busy = false;
+}
+function pick(e){
+  const r = wheel.getBoundingClientRect(), x = e.clientX-r.left-r.width/2, y = e.clientY-r.top-r.height/2;
+  set(toHex((Math.atan2(x,-y)*180/Math.PI+360)%360, Math.min(1, Math.hypot(x,y)/(r.width/2))));
+}
+wheel.onpointerdown = e => { wheel.setPointerCapture(e.pointerId); pick(e); };
+wheel.onpointermove = e => { if(wheel.hasPointerCapture(e.pointerId)) pick(e); };
+for(const [n,c] of Object.entries(presets)){
+  const b = document.createElement('button');
+  b.textContent = n; b.dataset.c = c; b.style.background = '#'+c; b.onclick = () => set(c);
+  if('暖白白黄绿青'.includes(n)) b.className = 'dark';
+  sws.append(b);
+}
+api().then(d => show(d.color)).catch(e => { $('#err').textContent = e.message; });
+</script>
+</body>
+</html>

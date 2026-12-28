@@ -43,19 +43,6 @@
         border-radius:10px;padding:8px 11px;margin-bottom:7px;flex-wrap:wrap}
   .repo code{font-size:12.5px;color:var(--dim);font-family:ui-monospace,Menlo,Consolas,monospace;
              word-break:break-all}
-  .kbd[hidden]{display:none}
-  .kbd{display:flex;align-items:center;gap:26px;margin:6px 0 16px;padding:18px 22px;border-radius:18px;
-       background:color-mix(in srgb,var(--k) 22%,var(--card));border:1px solid color-mix(in srgb,var(--k) 45%,var(--line));transition:background .2s}
-  .wheel{position:relative;width:190px;height:190px;flex:none;border-radius:50%;cursor:crosshair;touch-action:none;
-         background:radial-gradient(closest-side,#fff,#fff0),conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
-  .wheel i{position:absolute;width:24px;height:24px;margin:-12px;border-radius:50%;border:3px solid #fff;
-           background:var(--k);box-shadow:0 0 0 1.5px #0007,0 2px 6px #0005;pointer-events:none}
-  .kbd h2{margin:0 0 12px;font-size:20px;font-weight:650;color:var(--fg)}
-  .kbd>div:last-child{flex:1}
-  .sws{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
-  .sws button{height:56px;padding:0;border-radius:16px;border:1px solid #0003}
-  .sws button.on{outline:3px solid var(--fg);outline-offset:2px}
-  @media (max-width:480px){.kbd{gap:16px;padding:14px}.wheel{width:132px;height:132px}.sws{gap:7px}.sws button{height:38px;border-radius:10px}}
   #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#000c;color:#fff;
          padding:9px 16px;border-radius:99px;font-size:14px;opacity:0;transition:opacity .2s;
          pointer-events:none;z-index:9;max-width:90vw;text-align:center}
@@ -70,11 +57,6 @@
     <span class="spacer"></span>
     <button class="mini" id="refresh">刷新</button>
   </header>
-
-  <section class="kbd" id="kbd" hidden>
-    <div class="wheel" id="wheel"><i></i></div>
-    <div><h2>键盘灯</h2><div class="sws" id="sws"></div></div>
-  </section>
 
   <div class="grid" id="grid"></div>
 
@@ -177,47 +159,6 @@ async function load(){
   try{ cache = await api('/api/services'); render(cache); }
   catch(e){ toast('拿不到列表：'+e.message); }
 }
-// ---- 键盘灯：圆盘上点或拖，越靠中间越白；右边是现成的颜色 ----
-const presets = {暖白:'ffb46b',白:'ffffff',红:'ff0000',橙:'ff5a00',黄:'ffc800',绿:'00ff00',青:'00ffc8',蓝:'0050ff',紫:'8c00ff',粉:'ff3296'};
-const wheel = $('#wheel');
-function toHex(h, s){  // 亮度固定拉满：灯的明暗由键盘自己那几档管
-  const f = n => { const k=(n+h/60)%6; return Math.round(255*(1-s*Math.max(0,Math.min(k,4-k,1)))).toString(16).padStart(2,'0'); };
-  return f(5)+f(3)+f(1);
-}
-function toHS(hex){
-  const [r,g,b] = [0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)/255), mx=Math.max(r,g,b), d=mx-Math.min(r,g,b);
-  if(!d) return [0,0];
-  const h = mx===r ? (g-b)/d : mx===g ? 2+(b-r)/d : 4+(r-g)/d;
-  return [(h*60+360)%360, d/mx];
-}
-function showKbd(hex){
-  $('#kbd').style.setProperty('--k', '#'+hex);
-  const [h,s] = toHS(hex), a = h*Math.PI/180, dot = wheel.firstElementChild;
-  dot.style.left = 50+50*s*Math.sin(a)+'%'; dot.style.top = 50-50*s*Math.cos(a)+'%';
-  for(const b of $('#sws').children) b.classList.toggle('on', b.dataset.c===hex);
-}
-let kbdNext = null, kbdBusy = false;
-async function setKbd(hex){  // 拖得快时只发最后那个颜色
-  showKbd(hex); kbdNext = hex;
-  if(kbdBusy) return;
-  kbdBusy = true;
-  try{ while(kbdNext){ const c = kbdNext; kbdNext = null; await api('/api/kbd', {color:c}); } }
-  catch(e){ kbdNext = null; toast('没换上：'+e.message); }
-  kbdBusy = false;
-}
-function pick(e){
-  const r = wheel.getBoundingClientRect(), x = e.clientX-r.left-r.width/2, y = e.clientY-r.top-r.height/2;
-  setKbd(toHex((Math.atan2(x,-y)*180/Math.PI+360)%360, Math.min(1, Math.hypot(x,y)/(r.width/2))));
-}
-wheel.onpointerdown = e => { wheel.setPointerCapture(e.pointerId); pick(e); };
-wheel.onpointermove = e => { if(wheel.hasPointerCapture(e.pointerId)) pick(e); };
-for(const [n,c] of Object.entries(presets)){
-  const b = document.createElement('button');
-  b.title = n; b.setAttribute('aria-label', n); b.dataset.c = c; b.style.background = '#'+c; b.onclick = () => setKbd(c);
-  $('#sws').append(b);
-}
-api('/api/kbd').then(d => { $('#kbd').hidden = false; showKbd(d.color); }).catch(()=>{});
-
 $('#refresh').onclick = async () => { try{ await api('/api/reload', {}); }catch(e){} load(); };
 load();
 setInterval(load, 8000);

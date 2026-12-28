@@ -1,4 +1,3 @@
-// 键盘灯：总入口页面顶上那块调色盘。只管自带键盘（asusctl），一律是静止不动的单色。
 package main
 
 import (
@@ -120,4 +119,9 @@ func handleKbd(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, 405, "只收 GET / POST")
 	}
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
