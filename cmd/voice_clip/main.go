@@ -154,6 +154,8 @@ func usage() {
     紧挨着它左边是列表选择器，选过一次就记住（存在浏览器 localStorage 里）。
     默认写进哪个列表用 -task-list 改，当前默认是 My Tasks。
   - 最近的历史记录。点任意一条 = 把它重新放回电脑剪贴板（剪贴板被别的东西盖掉时用）。
+  - （安卓 App 用）POST /api/send 带 "paste":true：放进剪贴板以后，再在电脑当前窗口里
+    按一下 Ctrl+V（ydotool）。电脑锁着就只进剪贴板。终端里 Ctrl+V 不是粘贴，照样得自己按。
   - （安卓 App 用）GET /api/reminders?list=名字：某个 Google Tasks 列表里没做完的条目，
     App 在输入框空着时垫在底下显示。只读，谷歌那边拉一次要两三秒，所以缓存 1 分钟。
 
@@ -166,6 +168,7 @@ func usage() {
   wl-copy（wl-clipboard 包）    兜底，XWayland 那条走不通才用。它在 GNOME 上要讨焦点，
                                 偶尔讨不到就挂在底部 Dock 上等人点一下才写进去
   notify-send（libnotify-bin）  弹桌面通知，可选，没有就自动跳过
+  ydotool（ydotoold 常驻）      只有「发送并粘贴」用，没有它就只进剪贴板
   gtasks                        建 Google 任务用，只有点「+」时才需要。
                                 装在 ~/.local/bin，systemd 的 PATH 不含这个目录，
                                 所以代码里做了回落，别指望 LookPath 能找到。
@@ -637,7 +640,8 @@ func handleSend(notifyOn bool) http.HandlerFunc {
 			return
 		}
 		var req struct {
-			Text string `json:"text"`
+			Text  string `json:"text"`
+			Paste bool   `json:"paste"` // 放进剪贴板以后，再替他按一下 Ctrl+V
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			fail(w, 400, "请求读不懂："+err.Error())
@@ -670,8 +674,35 @@ func handleSend(notifyOn bool) http.HandlerFunc {
 			}
 			log.Printf("收到 %d 字：%s", len([]rune(text)), firstLine(text, 30))
 		}
-		writeJSON(w, map[string]any{"ok": true, "item": it, "locked": locked})
+		out := map[string]any{"ok": true, "item": it, "locked": locked}
+		if req.Paste && !locked { // 锁着屏不按：解锁以后焦点在哪说不准，只进剪贴板
+			if err := pressPaste(); err != nil {
+				log.Printf("粘贴那下没按成：%v", err)
+				out["pasteError"] = err.Error()
+			} else {
+				out["pasted"] = true
+			}
+		}
+		writeJSON(w, out)
 	}
+}
+
+// pressPaste 替他在电脑当前窗口里按一下 Ctrl+V（ydotool，跟小键盘 0 说完话那下是同一个写法）。
+// xkb 开着 ctrl:swap_lalt_lctl_lwin：要 Ctrl 得发 56（物理左 Alt 的键码），47 是 V。
+func pressPaste() error {
+	bin, err := findBin("ydotool")
+	if err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond) // 剪贴板刚从 XWayland 那边写好，等桌面同步过来，不然粘的是上一段
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "key", "56:1", "47:1", "47:0", "56:0")
+	cmd.Env = append(os.Environ(), fmt.Sprintf("YDOTOOL_SOCKET=/run/user/%d/ydotool_socket", os.Getuid()))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("ydotool：%v %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func handleRecopy(notifyOn bool) http.HandlerFunc {
