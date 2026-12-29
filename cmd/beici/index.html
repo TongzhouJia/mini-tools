@@ -355,9 +355,9 @@ a.pdf:hover{text-decoration:underline}
     <div class="zh" id="zh" lang="zh-CN"></div>
     <div class="answer">
       <div class="sep"></div>
-      <div class="ja" id="ja" lang="ja" title="点一下或按 R 再念一遍"></div>
+      <div class="ja" id="ja" lang="ja" title="点一下或按 R：再念一遍，顺手复制"></div>
       <div class="kana" id="kana" lang="ja"></div>
-      <div class="replay">R 再听一遍</div>
+      <div class="replay">R 再听一遍，顺手复制</div>
       <div class="dots" id="dots"></div>
     </div>
   </div>
@@ -503,6 +503,25 @@ async function speak(c){
     if (e.name === 'AbortError') return;   // 没念完就翻到下一张了，不算毛病
     if (!audioWarned){ audioWarned = true; toast('读音放不了：' + e.message, 'bad'); }
   }
+}
+
+// 日语：点一下、按 R 都是再念一遍，顺手把这个词放进剪贴板（12-29）。自动念的那一遍不复制。
+// 电脑上开的是 localhost，直接能写；手机走局域网 http，浏览器不给那个接口，用老办法。
+async function copyWord(c){
+  if (!c || !c.w.ja) return;
+  try { await navigator.clipboard.writeText(c.w.ja); return; } catch(e){}
+  const t = document.createElement('textarea');
+  t.value = c.w.ja; t.style.cssText = 'position:fixed;top:0;opacity:0';
+  document.body.appendChild(t); t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  if (!ok) toast('没复制上', 'bad');
+}
+function again(){
+  if (!S || !(EN || S.revealed)) return;   // 日语没翻开时不念，免得听出答案
+  const c = S.queue[S.idx];
+  speak(c);
+  if (!EN) copyWord(c);
 }
 
 function prefetch(){
@@ -844,7 +863,7 @@ $('#undo').onclick = undo;
 $('#sumUndo').onclick = undo;
 $('#quit').onclick = quit;
 $('#sumHome').onclick = quit;
-$(EN ? '#zh' : '#ja').onclick = () => { if (S && (EN || S.revealed)) speak(S.queue[S.idx]); };
+$(EN ? '#zh' : '#ja').onclick = again;
 // 鼠标点完按钮别让它留着焦点，不然接着按空格/回车会把那个按钮再点一次
 document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
@@ -876,7 +895,7 @@ document.addEventListener('keydown', e => {
     answer(isEnter);                                   // 翻开了：空格＝左边，回车＝右边
     return;
   }
-  if (k === 'KeyR'){ e.preventDefault(); if (EN || S.revealed) speak(S.queue[S.idx]); return; }  // 日语没翻开时不念，免得听出答案
+  if (k === 'KeyR'){ e.preventDefault(); again(); return; }
   if (k === 'KeyZ'){ e.preventDefault(); undo(); return; }
   if (k === 'Escape'){ quit(); }
 });
@@ -890,6 +909,7 @@ if (EN){
   document.title = '背英语单词';
   $('#zh').lang = $('#kana').lang = 'en'; $('#zh').classList.add('word');
   $('#ja').lang = 'zh-CN'; $('#ja').classList.add('mean'); $('#ja').title = '';
+  $('.replay').textContent = 'R 再听一遍';
   $('.home-grid .card:nth-child(2) .label').textContent = '新词';
   for (const [c, t] of [['known', '会'], ['fresh', '还没过']]) $('.p-' + c + ' span').textContent = t;
   $('#cijuName').textContent = '写句子';
