@@ -722,7 +722,7 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 		Part  int    `json:"part"`
 		Size  int    `json:"size"`
 		Words []word `json:"words"`
-		Pool  []word `json:"pool,omitempty"` // 英语：上回攒到一半、还没考的，接着攒
+		Pool  []word `json:"pool,omitempty"` // 上回过到一半退出去、还没考的，接着考（英语是接着攒）
 	}{Words: []word{}}
 	if *lang == "en" { // 英语不按课停：没过的词按顺序给一长串，页面攒够生词自己停
 		for _, wd := range words {
@@ -745,8 +745,11 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		size++
-		if s.state[wd.ID] == nil {
+		if st := s.state[wd.ID]; st == nil {
 			out.Words = append(out.Words, wd)
+		} else if st.Status == stLearning && st.First == today() && st.Reviews == 0 {
+			// 这一课过到一半退出去了：前面今天标「要学」的还没考两轮，带回去一块考
+			out.Pool = append(out.Pool, wd)
 		}
 	}
 	out.Part, out.Size = part, size

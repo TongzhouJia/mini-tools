@@ -209,6 +209,24 @@ func TestEnglishStream(t *testing.T) {
 	}
 }
 
+// 日语一课过到一半退出去：再进来，今天标了「要学」的要带回来一块考两轮；以前学的、完全会的不带。
+func TestLessonResumeKeepsLearned(t *testing.T) {
+	defer func(l, d string) { *lang, *fakeDay = l, d }(*lang, *fakeDay)
+	*lang, *fakeDay = "ja", "2026-12-29"
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "006.csv"), []byte("序号,份,日文,假名,中文,来源,类别\n"+
+		"1,6,電気,でんき,电灯,必会,汉字词\n2,6,鞄,かばん,包,必会,汉字词\n3,6,消します,けします,关掉,必会,训读\n4,6,来ます,きます,来,必会,训读\n"), 0o644)
+	now, before := startLearning("2026-12-29"), startLearning("2026-12-23")
+	s := &server{dir: dir, data: t.TempDir(), days: map[string]*dayStat{},
+		state: map[string]*wordState{"1": &now, "2": {Status: stKnown, First: "2026-12-29"}, "3": &before}}
+	var L struct{ Words, Pool []word }
+	rec := httptest.NewRecorder()
+	s.handleLesson(rec, httptest.NewRequest("GET", "/api/lesson", nil))
+	if err := json.Unmarshal(rec.Body.Bytes(), &L); err != nil || len(L.Words) != 1 || L.Words[0].ID != "4" || len(L.Pool) != 1 || L.Pool[0].ID != "1" {
+		t.Fatalf("该接着过 4、把 1 带回来考：%s（%v）", rec.Body, err)
+	}
+}
+
 // 英语攒批：标了不会的归正在攒的那批；退出去再进来接着攒；一开始考第 1 轮就封口，再攒的归下一批。
 func TestEnglishBatches(t *testing.T) {
 	defer func(l, d string) { *lang, *fakeDay = l, d }(*lang, *fakeDay)

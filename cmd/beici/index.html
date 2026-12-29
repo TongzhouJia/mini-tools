@@ -594,10 +594,10 @@ async function startLesson(){
   S = newSession('lesson');
   S.part = L.part;
   S.queue = L.words.map(w => ({w, kind: 'look'}));
-  S.lookIds = L.words.map(w => w.id);
-  if (L.pool){                                    // 英语：上回攒到一半退出去的，接着攒
+  S.lookIds = (L.pool || []).concat(L.words).map(w => w.id);
+  if (L.pool){                                    // 上回过到一半退出去的，接着来，不然前半截不进当天两轮
     S.learn = L.pool; S.learn.forEach(w => { S.res[w.id] = []; });
-    if (S.learn.length >= POOL) S.queue = [];
+    if (EN && S.learn.length >= POOL) S.queue = [];
   }
   show('session');
   if (S.queue.length) render(); else phaseEnd();  // 上回正好攒够就退了：直接考
