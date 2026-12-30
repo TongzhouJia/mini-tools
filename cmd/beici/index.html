@@ -277,6 +277,7 @@ a.pdf:hover{text-decoration:underline}
       </div>
       <button class="btn coral" id="startReview" hidden>开始复习 <kbd>回车</kbd></button>
       <div class="done-note" id="dueDone" hidden>今天的复习做完了</div>
+      <button class="btn coral" id="startAgain" hidden></button>
     </div>
     <div class="card">
       <div>
@@ -382,7 +383,7 @@ a.pdf:hover{text-decoration:underline}
 
   <div class="actions">
     <button class="btn coral" id="reveal">看答案 <kbd>空格</kbd><kbd>回车</kbd></button>
-    <button class="btn pos" id="nextSent" hidden>下一句 <kbd>空格</kbd><kbd>回车</kbd></button>
+    <button class="btn pos" id="nextSent" hidden><span id="nextText">下一句</span> <kbd>空格</kbd><kbd>回车</kbd></button>
     <div class="two" id="two" hidden>
       <button class="btn neg" id="neg"><kbd>空格</kbd><span id="negText">没想起来</span></button>
       <button class="btn pos" id="pos"><span id="posText">想起来了</span><kbd>回车</kbd></button>
@@ -435,6 +436,7 @@ const TIPS = {
   round2:'顺序打乱了，再来一遍。',
   review:'几秒内说对＝想起来了，往后挪一格；拿不准就算没想起来，回到明天（多看一眼不吃亏）。',
   relearn:'刚才没想起来的，再看一次，这次不挪格子。',
+  again:'先想日语再翻开，想没想起来都按下一个。不记成绩，明天照考。',
   sent:''
 };
 if (EN) Object.assign(TIPS, {
@@ -443,7 +445,7 @@ if (EN) Object.assign(TIPS, {
   review:'第一个冒出来的意思，翻开中文里有它＝想起来了，往后挪一格；没有就回到明天。'
 });
 const RIBBON = {look:['第一遍 · 挑出完全会的','r-first'], round1:['第 1 轮 · 共 2 轮',''], round2:['第 2 轮 · 共 2 轮',''],
-  review:['复习','r-review'], relearn:['再看一次','r-again'], sent:['句子','r-sent']};
+  review:['复习','r-review'], relearn:['再看一次','r-again'], again:['再过一遍','r-again'], sent:['句子','r-sent']};
 if (EN) RIBBON.look = ['过新词 · 挑出不会的', 'r-first'];
 const WEEK = ['日','一','二','三','四','五','六'];
 const GUARD_MS = 300;  // 翻开后这么久之内按的不算：连按两下得先看一眼答案
@@ -451,6 +453,7 @@ const POOL = 20;       // 英语：过新词时攒够这么多不会的就停下
 const DAILY = 3;       // 一天学几课新课。多学一课＝往后一个月多出八九十次复习，所以够了就提示去写句子
 
 const isSent = c => !!c && c.kind === 'sent';   // 句子：一上来就摊开、只有「下一句」的卡
+const oneWay = c => isSent(c) || (!!c && c.kind === 'again');   // 过一遍就完事的：只有「下一个」，不问会不会
 
 let H = null;   // 首页数据
 let S = null;   // 正在背的这一轮
@@ -561,6 +564,9 @@ async function loadHome(){
   $('#dueN').classList.toggle('zero', H.due === 0);
   $('#startReview').hidden = H.due === 0;
   $('#dueDone').hidden = H.due !== 0;
+  const A = H.again;                                                 // 今天过过、明天要考的，今天想再翻一遍
+  $('#startAgain').hidden = !A || H.due !== 0;
+  if (A) $('#startAgain').textContent = A.left < A.n ? '接着过，还剩 ' + A.left + ' 个' : '今天的再过一遍，' + A.n + ' 个';
   if (H.next){
     $('#nextName').textContent = '第 ' + H.next.part + ' 课';
     $('#nextN').hidden = false;
@@ -642,6 +648,17 @@ async function startReview(){
   show('session'); render();
 }
 
+// 今天的再过一遍：只翻，不记成绩、不动哪天考
+async function startAgain(){
+  let L;
+  try { L = await api('/api/again'); } catch(e){ toast(e.message, 'bad'); return; }
+  if (!L.words.length){ toast('没有能再过的'); loadHome(); return; }
+  S = newSession('again');
+  S.phase = 'again'; S.total = L.total; S.at = L.total - L.words.length;
+  S.queue = shuffle(L.words).map(w => ({w, kind: 'again'}));
+  show('session'); render();
+}
+
 async function startLesson(){
   let L;
   try { L = await api('/api/lesson'); } catch(e){ toast(e.message, 'bad'); return; }
@@ -692,15 +709,15 @@ function render(){
   const sent = isSent(c);
   const step = c.kind === 'relearn' || sent ? c.kind : S.phase;
   const pooling = EN && S.phase === 'look';   // 英语过新词：进度看攒了几个不会的，不看过了几张
-  $('#title').textContent = sent ? '第 ' + S.part + ' 课的句子' : S.mode === 'review' ? '今天的复习' : EN ? (pooling ? '过新词' : '刚攒的不会的') : '第 ' + S.part + ' 课';
+  $('#title').textContent = sent ? '第 ' + S.part + ' 课的句子' : S.mode === 'review' ? '今天的复习' : S.mode === 'again' ? '今天的再过一遍' : EN ? (pooling ? '过新词' : '刚攒的不会的') : '第 ' + S.part + ' 课';
   $('#prog').textContent = pooling ? '过了 ' + (S.st.known + S.learn.length) + ' 个 · 不会的 ' + S.learn.length + ' / ' + POOL :
-    sent ? w.no + ' / ' + S.total : (S.idx + 1) + ' / ' + S.queue.length;
-  $('#fill').style.width = (pooling ? S.learn.length / POOL : sent ? S.at / S.total : S.idx / S.queue.length) * 100 + '%';
+    sent ? w.no + ' / ' + S.total : S.mode === 'again' ? (S.at + 1) + ' / ' + S.total : (S.idx + 1) + ' / ' + S.queue.length;
+  $('#fill').style.width = (pooling ? S.learn.length / POOL : oneWay(c) ? S.at / S.total : S.idx / S.queue.length) * 100 + '%';
   $('#tip').textContent = TIPS[step];
   const rb = $('#ribbon'); rb.textContent = RIBBON[step][0]; rb.className = 'ribbon ' + RIBBON[step][1];
   const tag = $('#tag');
   tag.textContent = w.cat || ''; tag.className = 'tag ' + (CAT_CLASS[w.cat] || 'c-kanji'); tag.style.visibility = w.cat ? 'visible' : 'hidden';
-  $('#from').textContent = EN ? (w.caught ? '攒的' : '第 ' + w.no + ' 个') : S.mode === 'review' ? '第 ' + w.part + ' 课' : '';
+  $('#from').textContent = EN ? (w.caught ? '攒的' : '第 ' + w.no + ' 个') : S.mode === 'review' || S.mode === 'again' ? '第 ' + w.part + ' 课' : '';
   $('#zh').textContent = EN ? w.ja : w.zh;
   $('#ja').textContent = EN ? w.zh : w.ja;
   $('#kana').textContent = w.kana || '';
@@ -719,8 +736,9 @@ function render(){
   f.classList.toggle('revealed', S.revealed);
   if (!S.revealed || sent){ f.classList.remove('enter'); void f.offsetWidth; f.classList.add('enter'); }
   $('#reveal').hidden = S.revealed;
-  $('#two').hidden = !S.revealed || sent;
-  $('#nextSent').hidden = !sent;
+  $('#two').hidden = !S.revealed || oneWay(c);
+  $('#nextSent').hidden = !S.revealed || !oneWay(c);
+  $('#nextText').textContent = sent ? '下一句' : '下一个';
   $('#neg').className = 'btn ' + (look ? 'learn' : 'neg');
   $('#pos').className = 'btn ' + (look ? 'know' : 'pos');
   $('#negText').textContent = look ? (EN ? '不会，要学' : '要学') : '没想起来';
@@ -786,6 +804,9 @@ async function answer(pos){
     } else if (isSent(c)){                        // 过一遍就完事，不问会不会，也不再来
       await api('/api/sents', {part: S.part, at: w.no, no: w.no});
       S.at = w.no;
+    } else if (c.kind === 'again'){
+      await api('/api/again', {id: w.id});
+      S.at++;
     }
   } catch(e){
     S.busy = false; S.wantReveal = false; setBusy(false);
@@ -829,6 +850,9 @@ async function undo(){
   if (S.mode === 'sents'){
     try { await api('/api/sents', {part: S.part, at: u.snap.at, no: u.snap.queue[u.snap.idx].w.no, undo: true}); } catch(e){ toast('撤不了：' + e.message, 'bad'); return; }
   }
+  if (S.mode === 'again'){
+    try { await api('/api/again', {id: u.id, undo: true}); } catch(e){ toast('撤不了：' + e.message, 'bad'); return; }
+  }
   Object.assign(S, u.snap);
   S.undo = null; S.revealed = true; S.revealedAt = performance.now();
   show('session'); render();
@@ -855,6 +879,10 @@ async function summary(){
   if (S.mode === 'sents'){
     $('#sumTitle').textContent = '第 ' + S.part + ' 课的句子过完了';
     $('#sumGrid').innerHTML = $('#sumNote').textContent = '';
+  } else if (S.mode === 'again'){
+    $('#sumTitle').textContent = '今天的 ' + S.total + ' 个又过了一遍';
+    $('#sumGrid').innerHTML = '';
+    $('#sumNote').textContent = '明天该考的照考，一个没动。';
   } else if (S.mode === 'lesson'){
     const res = w => S.res[w.id] || [];
     const both = S.learn.filter(w => res(w).length === 2 && res(w).every(x => x)).length;
@@ -879,6 +907,7 @@ async function summary(){
   if (!EN && S.mode === 'review') sumHard(chips);
   $('#sumUndo').hidden = !S.undo;
   $('#sumNext').hidden = $('#sumCiju').hidden = true;
+  if (S.mode === 'again') return;                 // 就是多翻一遍，后面不接新课
   if (EN && S.mode === 'lesson' && S.learn.length) sumCiju(S.learn.length);
   if (S.mode === 'sents'){
     let L; const mine = S;
@@ -939,6 +968,7 @@ $('#home').addEventListener('change', async e => {
 });
 $('#startReview').onclick = startReview;
 $('#startLesson').onclick = startLesson;
+$('#startAgain').onclick = startAgain;
 $('#startSents').onclick = () => startSents(+$('#sentPart').value || 0);
 $('#reveal').onclick = reveal;
 $('#neg').onclick = () => answer(false);

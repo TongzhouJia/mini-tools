@@ -585,10 +585,11 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		Fresh    int         `json:"fresh"`
 		Skipped  int         `json:"skipped"`
 		Next     *nextLesson `json:"next"`
-		Recent   dayStat     `json:"recent"`     // 最近 7 天（含今天）复习想起来几个、没想起来几个
-		TodayNew int         `json:"todayParts"` // 今天开了几课新课（有词是今天过第一遍的课）
-		TodayGot int         `json:"todayWords"` // 今天新学了几个词（英语按这个算够不够）
-		Pool     int         `json:"pool"`       // 英语：正在攒的这批有几个，还没考两轮
+		Recent   dayStat     `json:"recent"`          // 最近 7 天（含今天）复习想起来几个、没想起来几个
+		TodayNew int         `json:"todayParts"`      // 今天开了几课新课（有词是今天过第一遍的课）
+		TodayGot int         `json:"todayWords"`      // 今天新学了几个词（英语按这个算够不够）
+		Pool     int         `json:"pool"`            // 英语：正在攒的这批有几个，还没考两轮
+		Again    *againCount `json:"again,omitempty"` // 日语：今天过过、明天要考的，能再过一遍
 	}{Today: t, Total: lastNo(words), Skipped: skipped}
 	left, size, caught := map[int]int{}, map[int]int{}, map[int]int{}
 	todayParts := map[int]bool{}
@@ -646,6 +647,11 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.TodayNew = len(todayParts)
+	if *lang != "en" {
+		if all, left := s.againWords(words); len(all) > 0 {
+			out.Again = &againCount{N: len(all), Left: len(left)}
+		}
+	}
 	writeJSON(w, out)
 }
 
@@ -1220,7 +1226,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", againHelp, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
@@ -1284,6 +1290,7 @@ func main() {
 		}
 	} else {
 		ciju.Register(mux, cc)
+		mux.HandleFunc("/api/again", s.handleAgain)
 		if q, err := newSents(s); err != nil { // 坏了不耽误背词
 			log.Printf("句子没起来：%v", err)
 			mux.HandleFunc("/api/sents", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusInternalServerError, err.Error()) })
