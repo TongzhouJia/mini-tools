@@ -43,7 +43,7 @@ func TestAgain(t *testing.T) {
 		s.handleAgain(w, httptest.NewRequest(http.MethodGet, "/api/again", nil))
 		var out struct {
 			Total int
-			Words []word
+			Words []wordOut
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatalf("%v：%s", err, w.Body)
@@ -51,6 +51,9 @@ func TestAgain(t *testing.T) {
 		ids := ""
 		for _, x := range out.Words {
 			ids += x.ID
+			if x.Level != s.state[x.ID].Level {
+				t.Fatalf("%s 在第 %d 格，页面上拿到的是第 %d 格", x.ID, s.state[x.ID].Level, x.Level)
+			}
 		}
 		return out.Total, ids
 	}
@@ -69,15 +72,24 @@ func TestAgain(t *testing.T) {
 		}
 	}
 
-	want("只有今天过过、明天要考的", 2, "12")
-	post(`{"id":"1"}`, 200)
-	want("过了一个，接着过剩下的", 2, "2")
+	want("明天要考的全在，今天没见过的也在", 3, "124")
+	post(`{"id":"1","ok":false,"step":"review"}`, 200)
+	want("没想起来的也算过了一回", 3, "24")
+	post(`{"id":"1","ok":false,"step":"relearn"}`, 200)
+	post(`{"id":"1","ok":true,"step":"relearn"}`, 200)
+	want("隔几张又看的不多算", 3, "24")
 	post(`{"id":"1","undo":true}`, 200)
-	want("撤回来", 2, "12")
-	post(`{"id":"1"}`, 200)
-	post(`{"id":"2"}`, 200)
-	want("全过完了，再来就是从头", 2, "12")
-	post(`{"id":"99"}`, 404)
+	want("撤回来", 3, "124")
+	post(`{"id":"1","undo":true}`, 200)
+	want("多撤一下也不乱", 3, "124")
+	post(`{"id":"1"}`, 400) // 还开着只翻不判的那版页面
+	want("旧页面点的不算", 3, "124")
+	post(`{"id":"1","ok":true,"step":"review"}`, 200)
+	post(`{"id":"2","ok":false,"step":"review"}`, 200)
+	want("过了两个，接着过剩下的", 3, "4")
+	post(`{"id":"4","ok":true,"step":"review"}`, 200)
+	want("全过完了，再来就是从头", 3, "124")
+	post(`{"id":"99","ok":true,"step":"review"}`, 404)
 
 	w := httptest.NewRecorder()
 	s.handleHome(w, httptest.NewRequest(http.MethodGet, "/api/home", nil))
@@ -87,7 +99,7 @@ func TestAgain(t *testing.T) {
 		Again    *againCount
 	}
 	json.Unmarshal(w.Body.Bytes(), &home)
-	if home.Again == nil || *home.Again != (againCount{2, 2}) || home.Tomorrow != 3 || home.Recent != (dayStat{}) {
+	if home.Again == nil || *home.Again != (againCount{3, 3}) || home.Tomorrow != 3 || home.Recent != (dayStat{}) {
 		t.Fatalf("首页：%s", w.Body)
 	}
 
@@ -99,8 +111,21 @@ func TestAgain(t *testing.T) {
 		t.Fatal("state.json 变了")
 	}
 
-	s.state["6"] = learning(0, "2026-12-31", "2026-12-30", "") // 又学了一个新的：只剩它没过
-	want("后学的新词", 3, "6")
+	// 第二天的复习：今天点会的（1、4）、点不会的（2）一个不少，跟今天再过的是同一批
 	*fakeDay = "2026-12-31"
-	want("到了第二天就没了，该走复习", 0, "")
+	w = httptest.NewRecorder()
+	s.handleReview(w, httptest.NewRequest(http.MethodGet, "/api/review", nil))
+	var due []wordOut
+	json.Unmarshal(w.Body.Bytes(), &due)
+	ids := ""
+	for _, x := range due {
+		ids += x.ID
+	}
+	if ids != "124" {
+		t.Fatalf("第二天该考的是 124，拿到 %s", ids)
+	}
+
+	*fakeDay = "2026-12-30"
+	s.state["6"] = learning(0, "2026-12-31", "2026-12-30", "") // 又学了一个新的：只剩它没过
+	want("后学的新词", 4, "6")
 }

@@ -589,7 +589,7 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		TodayNew int         `json:"todayParts"`      // 今天开了几课新课（有词是今天过第一遍的课）
 		TodayGot int         `json:"todayWords"`      // 今天新学了几个词（英语按这个算够不够）
 		Pool     int         `json:"pool"`            // 英语：正在攒的这批有几个，还没考两轮
-		Again    *againCount `json:"again,omitempty"` // 日语：今天过过、明天要考的，能再过一遍
+		Again    *againCount `json:"again,omitempty"` // 日语：明天要考的，今天能先过一遍
 	}{Today: t, Total: lastNo(words), Skipped: skipped}
 	left, size, caught := map[int]int{}, map[int]int{}, map[int]int{}
 	todayParts := map[int]bool{}
