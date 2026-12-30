@@ -22,7 +22,7 @@ import (
 
 const sentsHelp = `句子（只有日语那份有）：
   首页「句子」那块：填第几课，点一下就从上回停的地方接着过。一张卡一句，中文、日文一上来就都摆着，念一遍；
-  要练的词标成红字。空格＝没看懂（这一轮里隔几张再来一次，最多两次），回车＝看懂了、下一句。Z 撤回上一句，Esc 回首页。
+  要练的词标成红字。空格、回车都是下一句，不问会不会，过一遍就完事、以后不再来。Z 退回上一句，Esc 回首页。
   R：再念一遍，顺手把中文和日文放进剪贴板，摆在一行。点日文不念，好拿鼠标选字去查。
   句子在 -dir 的上一层（日语/词句/NNN.csv，表头 句号、中文、日文、词、注），只读不写。
   过到第几句记在 -data 的 句子.json；每按一下也往 记录/日期.csv 记一行，「哪一步」写「句子」。
@@ -139,7 +139,7 @@ func (q *sents) pick(parts []int) int {
 	return max(q.d.Part, parts[0])
 }
 
-// GET /api/sents[?part=6]：这课的句子、过了几句。POST {part, at, no, ok, again, undo}：记一下过到哪。
+// GET /api/sents[?part=6]：这课的句子、过了几句。POST {part, at, no, undo}：记一下过到哪。
 func (q *sents) handle(w http.ResponseWriter, r *http.Request) {
 	parts := q.parts()
 	if len(parts) == 0 {
@@ -183,12 +183,10 @@ func says(list []sent) []string {
 
 func (q *sents) post(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Part  int  `json:"part"`
-		At    int  `json:"at"`
-		No    int  `json:"no"`
-		OK    bool `json:"ok"`
-		Again bool `json:"again"` // 是「再看一次」那张
-		Undo  bool `json:"undo"`
+		Part int  `json:"part"`
+		At   int  `json:"at"`
+		No   int  `json:"no"`
+		Undo bool `json:"undo"`
 	}
 	if err := readBody(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
@@ -215,17 +213,11 @@ func (q *sents) post(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "存不上："+err.Error())
 		return
 	}
-	x, step, result := list[in.No-1], "句子", "没看懂"
-	if in.OK {
-		result = "看懂了"
-	}
-	if in.Again {
-		step = "句子再看"
-	}
+	x, step := list[in.No-1], "句子"
 	if in.Undo {
-		step, result = "句子撤销", ""
+		step = "句子撤销"
 	}
-	q.s.logRow([]string{time.Now().Format("15:04:05"), fmt.Sprintf("句%d-%d", in.Part, in.No), strconv.Itoa(in.Part), plain(x.Ja), plain(x.Zh), step, result, "", "", ""})
+	q.s.logRow([]string{time.Now().Format("15:04:05"), fmt.Sprintf("句%d-%d", in.Part, in.No), strconv.Itoa(in.Part), plain(x.Ja), plain(x.Zh), step, "", "", "", ""})
 	writeJSON(w, map[string]int{"at": in.At})
 }
 
