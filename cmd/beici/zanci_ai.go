@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // 攒词的「整理」：送 Gemini 还原成原型、配中文，回来的程序再核一遍（原型查词表、读音另找一个模型对、ます形自己变）。
@@ -611,7 +612,7 @@ const iAndE = "いきしちにひみりぎじぢびぴえけせてねへめれ�
 func verbClass(kana, verb string) string {
 	r := []rune(hira(kana))
 	if len(r) < 2 || r[len(r)-1] != 'る' {
-		if verb == "一段" {
+		if verb == "一段" && !strings.HasSuffix(string(r), "ます") { // 見ます：模型直接给了ます形
 			return "五段"
 		}
 		return verb
@@ -625,11 +626,20 @@ func verbClass(kana, verb string) string {
 	return verb
 }
 
+// toMasu：日文和假名一起变成ます形，变不成的回空的。模型直接给了ます形的不动：五段的ます形，ます 前头一定是い段；
+// 不是い段的是 励ます、覚ます、だます 这种，辞书形自己就拿 ます 收尾，照样要变（励まします）。
+func toMasu(base, kana, verb string) (string, string) {
+	verb = verbClass(kana, verb)
+	if s, ok := strings.CutSuffix(hira(kana), "ます"); ok {
+		if r, _ := utf8.DecodeLastRuneInString(s); verb != "五段" || strings.ContainsRune("いきしちにひみりぎじぢびぴ", r) {
+			return base, kana
+		}
+	}
+	return masu(base, verb), masu(kana, verb)
+}
+
 // masu：辞书形 → ます形；词尾不对回空的。
 func masu(dict, verb string) string {
-	if strings.HasSuffix(dict, "ます") {
-		return dict
-	}
 	cut := func(suf, to string) string {
 		if s, ok := strings.CutSuffix(dict, suf); ok {
 			return s + to
@@ -706,8 +716,7 @@ func jaCard(in string, a aiCard) (c cand, doubt string) {
 		doubt = "还原成这个对吗"
 	}
 	if verb != "" {
-		verb = verbClass(kana, verb)
-		b, k := masu(base, verb), masu(kana, verb)
+		b, k := toMasu(base, kana, verb)
 		if b == "" {
 			doubt = "变不成ます形"
 		} else {
@@ -776,7 +785,7 @@ func (z *zanci) sortPasted(ctx context.Context, text string) ([]*item, error) {
 		if lang := detectLang(r.Text); lang != "ja" && lang != "en" {
 			items[i] = &item{In: r.Text, Lang: "zh", State: stSkip, Why: "中文"}
 		} else if !isWord(lang, r.Text) {
-			items[i] = &item{In: r.Text, Lang: lang, State: stSkip, Why: whole}
+			items[i] = &item{In: r.Text, Lang: lang, State: stSkip, Why: notWord(lang, r.Text)}
 		} else {
 			words, at = append(words, r), append(at, i)
 		}
@@ -792,7 +801,7 @@ func (z *zanci) sortPasted(ctx context.Context, text string) ([]*item, error) {
 			errs[c] = err
 			for i, it := range got {
 				if it == nil {
-					it = &item{In: words[from+i].Text, Lang: detectLang(words[from+i].Text), State: stAsk, Why: "看不出是什么词"}
+					it = &item{In: words[from+i].Text, Lang: detectLang(words[from+i].Text), State: stSkip, Why: unclear}
 				}
 				items[at[from+i]] = it
 			}
@@ -807,7 +816,7 @@ func (z *zanci) sortPasted(ctx context.Context, text string) ([]*item, error) {
 	return items, nil
 }
 
-// organize：一个词一条地送去整理、核完，回的跟 raws 一一对上，模型漏掉的是 nil。
+// organize：一个词一条地送去整理、核完，回的跟 raws 一一对上，模型漏掉的、认得但没给中文的是 nil。
 func (z *zanci) organize(ctx context.Context, raws []raw) ([]*item, error) {
 	lines := make([]string, len(raws))
 	for i, r := range raws {
@@ -827,6 +836,9 @@ func (z *zanci) organize(ctx context.Context, raws []raw) ([]*item, error) {
 			continue
 		}
 		it := r.judge(a, raws[i])
+		if it == nil {
+			continue
+		}
 		for n := range it.Cards {
 			if c := &it.Cards[n]; it.Lang == "ja" && !allKana(c.Ja) && !r.sameKana(*c) {
 				doubt = append(doubt, c)
@@ -872,9 +884,21 @@ func align(raws []raw, got []aiItem) []aiItem {
 	return out
 }
 
-const whole = "整句" // 没收的原因
+const ( // 没收的原因
+	whole   = "整句"
+	oddOne  = "不像词"
+	unclear = "看不出是什么词"
+)
 
-// judge：一条整理回来的 → 卡片候选＋哪儿信不过。
+// notWord：isWord 说不是词的，说说为什么。
+func notWord(lang, s string) string {
+	if isShort(lang, s) {
+		return oddOne
+	}
+	return whole
+}
+
+// judge：一条整理回来的 → 卡片候选＋哪儿信不过。认出了词、没给中文的回 nil，跟漏了一样再问一回。
 func (r *refs) judge(a aiItem, src raw) *item {
 	in := src.Text
 	it := &item{In: in, Lang: a.Lang}
@@ -908,11 +932,11 @@ func (r *refs) judge(a aiItem, src raw) *item {
 			it.Cards = append(it.Cards, c)
 		}
 	}
-	if word := isWord(detectLang(in), in); len(it.Cards) == 0 && !broken && (a.Sure || !word) {
-		it.State, it.Why = stSkip, whole
-		if word {
-			it.Why = "不像词"
-		}
+	if len(it.Cards) == 0 && broken {
+		return nil
+	}
+	if lang := detectLang(in); len(it.Cards) == 0 && (a.Sure || !isWord(lang, in)) {
+		it.State, it.Why = stSkip, notWord(lang, in)
 		return it
 	}
 	if len(it.Cards) > 1 {
@@ -932,8 +956,8 @@ func (it *item) settle() {
 		return
 	}
 	switch {
-	case len(it.Cards) == 0:
-		it.State, it.Why = stAsk, "看不出是什么词"
+	case len(it.Cards) == 0: // 没有候选，问他也只能扔
+		it.State, it.Why = stSkip, unclear
 	case len(it.Cards) > 1:
 		it.State, it.Why = stAsk, "是哪个"
 	case it.Why != "":

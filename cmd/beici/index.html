@@ -812,7 +812,7 @@ async function summary(){
   else if (H.next){ const n = $('#sumNote'); n.textContent = (n.textContent ? n.textContent + ' ' : '') + (EN ? '今天的新词够了。' : '今天的 ' + DAILY + ' 课学完了，接着去写句子吧。'); }
 }
 
-// 日语：复习完，顽固的单独拎出来列在最上面，放进 Google Tasks（手机上没事看两眼）；别的没想起来的照旧列在下面。
+// 日语：复习完，顽固的单独拎出来列在最上面，添进 Google Tasks（手机上没事看两眼，哪个不用看了他自己勾）；别的没想起来的照旧列在下面。
 async function sumHard(bad){
   const mine = S, here = () => S === mine && !$('#summary').hidden;
   let h;
@@ -824,12 +824,12 @@ async function sumHard(bad){
   $('#sumHardBox').hidden = !h.words.length;
   $('#sumChips').innerHTML = rest.map(chip).join('');
   $('#sumChipsBox').hidden = !rest.length;
+  if (!h.words.length) return;
   const note = $('#sumHardNote'), list = 'Tasks 的「' + h.list + '」';
   note.textContent = '正在放进 ' + list + '…';
   try {
-    const r = await api('/api/hard', {});   // 一个都没有也要对一遍：想起来了的得替他勾掉
-    const did = [r.added && '新放进去 ' + r.added + ' 个', r.closed && '想起来的 ' + r.closed + ' 个勾掉了'].filter(Boolean);
-    if (here()) note.textContent = list + '里现在有 ' + r.open + ' 个' + (did.length ? '：' + did.join('，') : '，跟上回一样') + '。';
+    const r = await api('/api/hard', {});
+    if (here()) note.textContent = list + '里现在有 ' + r.open + ' 个，' + (r.added ? '这回新放进去 ' + r.added + ' 个' : '这回没有新的') + '。';
   } catch(e){
     if (here()) note.textContent = '没放进去：' + e.message + '。过十分钟它自己再试。';
   }
@@ -1030,7 +1030,7 @@ $('#cijuOuts').addEventListener('click', e => { if (e.target.id === 'cijuMore'){
 let ZC = {asks: [], got: []}, zcMsg = '', zcBusy = false;
 
 const zcLang = l => l === 'ja' ? 'ja' : 'en';
-const zcWhy = {'是哪个': '是哪个？', '看不出是什么词': '看不出是什么词', '拿不准': '是这个吗？', '还原成这个对吗': '还原成这个对吗？', '词典里查不到': '词典里查不到，是这个吗？'};
+const zcWhy = {'是哪个': '是哪个？', '拿不准': '是这个吗？', '还原成这个对吗': '还原成这个对吗？', '词典里查不到': '词典里查不到，是这个吗？'};
 
 async function zcLoad(){
   let d;

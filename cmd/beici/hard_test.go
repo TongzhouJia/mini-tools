@@ -107,14 +107,14 @@ func lapsed(n int, day string) *wordState {
 	return &wordState{Status: stLearning, Level: 0, Lapses: n, Reviews: n, Last: day, Due: addDays(day, 1)}
 }
 
-func mustSync(t *testing.T, h *hard, added, closed, open int) {
+func mustSync(t *testing.T, h *hard, added, open int) {
 	t.Helper()
 	r, err := h.sync(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r != (hardResult{added, closed, open}) {
-		t.Fatalf("应新放 %d、勾掉 %d、没勾的 %d，得到 %+v", added, closed, open, r)
+	if r != (hardResult{added, open}) {
+		t.Fatalf("应新放 %d、没勾的 %d，得到 %+v", added, open, r)
 	}
 }
 
@@ -144,57 +144,84 @@ func TestHardWords(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "栽六回" || got[1].ID != "栽四回" {
 		t.Fatalf("应只有栽满四回又没想起来的、栽得多的在前，得到 %+v", got)
 	}
-	for i := range 20 {
-		put(fmt.Sprintf("多%d", i), lapsed(4, "2026-12-23"))
-	}
-	if got = hardWords(words, state); len(got) != hardMax || got[0].ID != "栽六回" {
-		t.Fatalf("最多 %d 个、最赖的留下，得到 %d 个、头一个 %s", hardMax, len(got), got[0].ID)
-	}
 }
 
 func TestHardSyncDayByDay(t *testing.T) {
 	h, f := hardServer(t)
 	st := h.s.state
 	mine := "见込み 我自己写的"
-	mustSync(t, h, 0, 0, 0)
+	mustSync(t, h, 0, 0)
 	if len(f.calls) != 0 {
 		t.Fatalf("一个顽固的都没有就别去连 Google：%v", f.calls)
 	}
 
 	// 第一天：两个够格，栽得多的在顶上
 	st["1"], st["2"], st["3"] = lapsed(4, "2026-12-23"), lapsed(5, "2026-12-23"), lapsed(3, "2026-12-23")
-	mustSync(t, h, 2, 0, 2)
-	miko, mochi := "見込み（みこみ） 预料，估计；可能性", "もちろん 当然，不用说"
+	mustSync(t, h, 2, 2)
+	miko, mochi, atsu := "見込み（みこみ） 预料，估计；可能性", "もちろん 当然，不用说", "集めます（あつめます） 收集"
 	same(t, f.open(), mochi, miko, mine)
-	mustSync(t, h, 0, 0, 2) // 再跑一遍不重复放
+	mustSync(t, h, 0, 2) // 再跑一遍不重复放
 
 	// 他看完勾掉一个：当天不再塞回来
 	f.tick("見込み")
-	mustSync(t, h, 0, 0, 1)
+	mustSync(t, h, 0, 1)
 	same(t, f.open(), mochi, mine)
 
 	// 第二天：勾掉的那个又栽了，再放一条；没勾的留着、不塞一样的；集めます 栽到第四回，进来
 	st["1"], st["2"], st["3"] = lapsed(5, "2026-12-24"), lapsed(6, "2026-12-24"), lapsed(4, "2026-12-24")
-	mustSync(t, h, 2, 0, 3)
-	same(t, f.open(), miko, "集めます（あつめます） 收集", mochi, mine)
+	mustSync(t, h, 2, 3)
+	same(t, f.open(), miko, atsu, mochi, mine)
 
-	// 第三天：もちろん 想起来了，替他勾掉
+	// 第三天：もちろん 想起来了，那条照样摆着，不替他勾
 	ns := applyReview(*st["2"], true, "2026-12-25")
 	st["2"] = &ns
-	mustSync(t, h, 0, 1, 2)
-	same(t, f.open(), miko, "集めます（あつめます） 收集", mine)
+	mustSync(t, h, 0, 3)
+	same(t, f.open(), miko, atsu, mochi, mine)
 
-	// 隔两天又忘了：马上又算顽固，再放
+	// 隔两天又忘了：原来那条还在，不塞第二条
 	ns = applyReview(ns, false, "2026-12-27")
 	st["2"] = &ns
-	mustSync(t, h, 1, 0, 3)
-	same(t, f.open(), mochi, miko, "集めます（あつめます） 收集", mine)
+	mustSync(t, h, 0, 3)
+
+	// 这会儿他勾掉了：刚栽的那回算在勾掉的那条头上，不能前脚勾后脚又放回来；等下回再栽
+	f.tick("もちろん")
+	mustSync(t, h, 0, 2)
+	same(t, f.open(), miko, atsu, mine)
+	ns = applyReview(ns, false, "2026-12-28")
+	st["2"] = &ns
+	mustSync(t, h, 1, 3)
+	same(t, f.open(), mochi, miko, atsu, mine)
 
 	for _, c := range f.calls {
-		if strings.Contains(c, "mine") {
-			t.Fatalf("动了他自己写的那条：%s", c)
+		if strings.HasPrefix(c, "done") || strings.Contains(c, "mine") {
+			t.Fatalf("只许往里添，勾了或者动了他自己写的：%s", c)
 		}
 	}
+}
+
+// 一下子冒出来一大摞：一天只放 hardDaily 个，最赖的先放；前头放的一个不动，剩下的隔天接着放。
+func TestHardSyncDailyLimit(t *testing.T) {
+	day := *fakeDay
+	t.Cleanup(func() { *fakeDay = day })
+	h, f := hardServer(t)
+	var csvText strings.Builder
+	csvText.WriteString("\ufeff序号,份,日文,假名,中文,来源,类别\n")
+	for i := range hardDaily + 3 {
+		id := fmt.Sprintf("n%02d", i)
+		fmt.Fprintf(&csvText, "%s,2,词%02d,よみ,意思,必会,和语\n", id, i)
+		h.s.state[id] = lapsed(4+i, "2026-12-23")
+	}
+	if err := os.WriteFile(filepath.Join(h.s.dir, "002.csv"), []byte(csvText.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	*fakeDay = "2026-12-23"
+	mustSync(t, h, hardDaily, hardDaily)
+	if top := f.open()[0]; !strings.HasPrefix(top, "词12") {
+		t.Fatalf("栽得最多的该在顶上，得到 %s", top)
+	}
+	mustSync(t, h, 0, hardDaily) // 当天再跑几遍也不多放
+	*fakeDay = "2026-12-24"
+	mustSync(t, h, 3, hardDaily+3)
 }
 
 // 放到一半断网：已经放进去的不会再放一遍，网好了只补剩下的。
@@ -211,7 +238,7 @@ func TestHardSyncResumes(t *testing.T) {
 		t.Fatalf("断网前应放进去两条，列表里有 %d 条", n)
 	}
 	f.down = false
-	mustSync(t, h, 2, 0, 4)
+	mustSync(t, h, 2, 4)
 	seen := map[string]bool{}
 	for _, title := range f.open() {
 		if seen[title] {

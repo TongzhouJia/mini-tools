@@ -37,11 +37,13 @@ import (
 const zanciHelp = `攒词（两份的首页都有，数据是同一份，归日语那份进程管）：
   在电脑上看到不认识的英语、日语词，选中，按一下小键盘「/」：念出来（借划词翻译扩展的朗读）、弹一条翻译、顺手记下。
   · 只记词：英语四个单词以内、日语 12 个字以内，里头没有句子标点。长的照念照翻，通知里带一句「太长，没记」；中文不记。
+    英语里夹着数字、斜杠、下划线的是设备名、路径、命令（enp7s0、/etc/hosts、max_fails），也不记，带一句「不像词，没记」。
     同一天同一个词只记一次。通知几秒自己收，不留在通知列表里；连着查，后一条把前一条换掉。
   · 过了凌晨 4 点，程序自己把前一天记的送去整理（一分钟看一眼，电脑睡着了就醒来补；没成功过几分钟再试，不会丢）：
     还原成原型、配中文，日语动词一律ます形。核过了直接进背单词，排在接下来要学的新词最前面。
   · 手机上看到的、记在待办里的，整坨贴进首页那个框，按 Ctrl+回车，当场整理、当场进。每条都能撤掉（已经开始背的撤不了）。
   · 拿不准的（left 是左边还是 leave）、词典里查不到的不进，列在那一块最上面，点一下候选就进，或者扔掉。
+    连是什么词都看不出来的直接不要，当天在「没收的」里提一句，不用他动手。
   进到哪：日语写进 日语/词句/按份拆分/生词插队.csv（来源写「攒词」，份＝接下来要学的那一课，一课最多多塞 10 个，多的往后几课排），
     再往 日语/生词积累.csv 记一份；英语写进 英语/词句/按份拆分/生词插队.csv，不管第几份都先出。
     已经在背的跳过；以前标过完全会、毕业了又来查的，当新卡再进一次。
@@ -62,7 +64,7 @@ const (
 	maxPaste   = 6000      // 一回最多贴这么多字
 	sortChunk  = 40        // 夜里一次送几个词
 	keepDays   = 30        // 了结的留几天
-	maxMissed  = 3         // 模型漏了几回就不再等，拿出来给他看
+	maxMissed  = 3         // 模型漏了几回就算看不出是什么词，不要了
 	lookedBy   = "按键"      // item.From
 	pastedBy   = "贴的"      // item.From
 	zanciFile  = "攒词.json" // 在日语那份 -data 下
@@ -71,7 +73,7 @@ const (
 const (
 	stIn   = "in"   // 进了背单词
 	stAsk  = "ask"  // 拿不准，等他点
-	stSkip = "skip" // 没收：已经在背、整句、中文
+	stSkip = "skip" // 没收：已经在背、整句、中文、看不出是什么词
 	stGone = "gone" // 他撤掉、扔掉的
 )
 
@@ -246,10 +248,22 @@ func trimEdge(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
 }
 
-var enStop = regexp.MustCompile(`[.,:]\s`)
+var (
+	enStop = regexp.MustCompile(`[.,:]\s`)
+	// 英语的一个词：全是字母，中间可以夹 ' . & -（don't、e.g、R&D、over-provisioned）。enp7s0、/etc/hosts、max_fails 不是。
+	enWord = regexp.MustCompile(`^\p{Latin}+(?:['’.&-]\p{Latin}+)*$`)
+)
 
-// isWord：是词（短词组也算），不是句子。
-func isWord(lang, s string) bool {
+// isWord：是词（短词组也算），不是句子，也不是设备名、路径、命令。
+func isWord(lang, s string) bool { return isShort(lang, s) && !oddName(lang, s) }
+
+// oddName：英语里夹着数字、斜杠、下划线的。
+func oddName(lang, s string) bool {
+	return lang == "en" && slices.ContainsFunc(strings.Fields(trimEdge(s)), func(w string) bool { return !enWord.MatchString(w) })
+}
+
+// isShort：长短像个词，里头没有句子标点。
+func isShort(lang, s string) bool {
 	s = trimEdge(s)
 	if s == "" || strings.ContainsAny(s, "\n\r。！？!?；;…") {
 		return false
@@ -307,11 +321,13 @@ func (z *zanci) look(text string) {
 			title += "…"
 		}
 		note = "太长，没记"
-		switch lang {
-		case "zh":
+		switch {
+		case lang == "zh":
 			note = "中文，没记"
-		case "":
+		case lang == "":
 			note = "没有词，没记"
+		case isShort(lang, text): // 选错了，按到设备名、命令上
+			note = oddOne + "，没记"
 		}
 	}
 	z.mu.Lock()
@@ -368,7 +384,9 @@ func (z *zanci) look(text string) {
 		z.mu.Unlock()
 	}
 	if note != "" {
-		zh = note + "。" + zh
+		if zh = note + "。" + zh; strings.EqualFold(zh, note+"。"+text) { // 翻出来还是它自己，别念叨两遍
+			zh = note
+		}
 	}
 	show(zh)
 }
@@ -583,9 +601,9 @@ func (z *zanci) sortLooks() error {
 					if l.Done = items[i] != nil; l.Done {
 						continue
 					}
-					if l.Missed++; l.Missed == maxMissed {
+					if l.Missed++; l.Missed == maxMissed { // 不拿去问他：没有候选，他也只能扔
 						l.Done = true
-						z.add(&item{In: l.Text, Lang: l.Lang, State: stAsk, Why: "模型几回都没理它"}, z.d.NoID+1, lookedBy)
+						z.add(&item{In: l.Text, Lang: l.Lang, State: stSkip, Why: unclear}, z.d.NoID+1, lookedBy)
 					} else if l.Missed < maxMissed {
 						missed = append(missed, line)
 					}

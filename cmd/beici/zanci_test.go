@@ -205,6 +205,7 @@ func TestZanciLangAndLength(t *testing.T) {
 	}{
 		{"en", "mitigated", true}, {"en", "“connectivity,”", true}, {"en", "be fed up with", true}, {"en", "over-provisioned", true},
 		{"en", "it is up to you", false}, {"en", "Stop. Go", false}, {"en", "router\nswitch", false}, {"en", "Really? Yes", false}, {"en", "...", false},
+		{"en", "cloud-init enp7s0", false}, {"en", "/etc/hosts", false}, {"en", "max_fails", false}, {"en", "node01", false}, {"en", "R&D", true}, {"en", "don't", true},
 		{"ja", "減らしました", true}, {"ja", "「差し支えなければ」", true}, {"ja", "お世話になっております。", true}, {"ja", "確認していただけますでしょうか", false},
 		{"ja", "はい、分かりました", false}, {"ja", "行く。来る", false}, {"zh", "你好", false}, {"", "12", false},
 	} {
@@ -224,8 +225,10 @@ func TestZanciLook(t *testing.T) {
 	long := "The proposed solution mitigates the risk of a single point of failure."
 	f.z.look(long)
 	f.z.look("我们今天去吃饭")
+	f.z.look("cloud-init enp7s0") // 做 Linux 时按错了
 	want := []string{"mitigated｜译en:mitigated", "Mitigated｜译en:mitigated", "変更されました｜译ja:変更されました",
-		"The proposed solution mitigates the risk…｜太长，没记。译en:" + long, "我们今天去吃饭｜中文，没记"}
+		"The proposed solution mitigates the risk…｜太长，没记。译en:" + long, "我们今天去吃饭｜中文，没记",
+		"cloud-init enp7s0｜不像词，没记。译en:cloud-init enp7s0"}
 	if strings.Join(f.pops, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("弹的不对：\n%s", strings.Join(f.pops, "\n"))
 	}
@@ -247,6 +250,10 @@ func TestZanciLook(t *testing.T) {
 	f.z.look("kubelet") // 翻出来还是它自己
 	if got := f.pops[len(f.pops)-1]; got != "kubelet｜谷歌也没翻出来，词记下了" || f.list().Looks[0].Zh != "" {
 		t.Fatalf("没翻出来该说一声：%s", got)
+	}
+	f.z.look("eth0")
+	if got := f.pops[len(f.pops)-1]; got != "eth0｜不像词，没记" {
+		t.Fatalf("翻出来还是它自己，不用念叨两遍：%s", got)
 	}
 	f.z.look("重要") // 日语跟中文一个写法的，不是没翻出来
 	if got := f.pops[len(f.pops)-1]; got != "重要｜重要" {
@@ -407,7 +414,7 @@ func TestZanciPartialRetry(t *testing.T) {
 	}
 }
 
-// 模型漏了一个：别的照进，漏的再送；几回都漏就拿出来给他看，不会没完没了。
+// 模型漏了一个：别的照进，漏的再送；几回都漏就不要了，当天提一句，不摆在最上面等他扔。
 func TestZanciMissed(t *testing.T) {
 	f := newField(t)
 	f.model["throughput"] = en1("throughput", "", "吞吐量")
@@ -418,8 +425,8 @@ func TestZanciMissed(t *testing.T) {
 	for i := 0; i < maxMissed+2; i++ {
 		f.z.tick(now.Add(time.Duration(i) * time.Hour))
 	}
-	if l := f.list(); l.Wait != 0 || len(l.Got) != 1 || len(l.Asks) != 1 || l.Asks[0].In != "ghost" {
-		t.Fatalf("throughput 进、ghost 等他看：%+v", l)
+	if l := f.list(); l.Wait != 0 || len(l.Got) != 1 || len(l.Asks) != 0 || len(l.Skips) != 1 || l.Skips[0].In != "ghost" {
+		t.Fatalf("throughput 进、ghost 不要：%+v", l)
 	}
 	if strings.Join(f.asked, " ") != "throughput ghost"+strings.Repeat(" ghost", maxMissed-1) {
 		t.Fatalf("漏的该只送 %d 回：%v", maxMissed, f.asked)
@@ -559,9 +566,11 @@ func TestMasuForms(t *testing.T) {
 		{"来る", "くる", "カ変", "来ます きます"}, {"いらっしゃる", "いらっしゃる", "五段", "いらっしゃいます いらっしゃいます"},
 		{"行われる", "おこなわれる", "五段", "行われます おこなわれます"}, // 模型标错类别的两种
 		{"分かる", "わかる", "一段", "分かります わかります"},
+		{"励ます", "はげます", "五段", "励まします はげまします"}, {"覚ます", "さます", "五段", "覚まします さまします"}, {"だます", "だます", "五段", "だまします だまします"}, // 辞书形就拿 ます 收尾的
+		{"行きます", "いきます", "五段", "行きます いきます"}, {"見ます", "みます", "一段", "見ます みます"}, // 模型直接给了ます形的
 	} {
-		v := verbClass(c[1], c[2])
-		if got := masu(c[0], v) + " " + masu(c[1], v); got != c[3] {
+		b, k := toMasu(c[0], c[1], c[2])
+		if got := b + " " + k; got != c[3] {
 			t.Errorf("%s（%s）→ %s，要 %s", c[0], c[2], got, c[3])
 		}
 	}
@@ -782,7 +791,7 @@ func TestZanciPaste(t *testing.T) {
 	}
 }
 
-// 贴得多，分几拨一起送：一个不少、先后不乱；模型漏掉的拿出来给他看。
+// 贴得多，分几拨一起送：一个不少、先后不乱；模型漏掉的算没收。
 func TestZanciPasteMany(t *testing.T) {
 	f := newField(t)
 	for i := 0; i < 2*sortChunk+7; i++ {
@@ -794,7 +803,7 @@ func TestZanciPasteMany(t *testing.T) {
 	}
 	var n map[string]int
 	f.call(f.z.handlePaste, `{"text":"一大坨"}`, 200, &n)
-	if n["in"] != 2*sortChunk+6 || n["ask"] != 1 {
+	if n["in"] != 2*sortChunk+6 || n["ask"] != 0 || n["skip"] != 1 {
 		t.Fatalf("%v", n)
 	}
 	i := 0
