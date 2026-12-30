@@ -124,6 +124,17 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 .zh.word{font-size:clamp(44px,7.4vw,88px);line-height:1.15;color:#2c2320}
 .ja.mean{font-size:clamp(28px,4vw,48px);line-height:1.35;cursor:default}
 .replay{font-size:13px;color:#c4ae9e;font-weight:600}
+/* 句子：一上来中文、日文都摆着；点日文不念，鼠标好选字 */
+.flash.sent .zh{font-size:clamp(20px,2.6vw,32px);font-weight:500;line-height:1.5}
+.flash.sent .zh,.flash.sent .ja{text-wrap:balance}
+.flash.sent .ja{font-size:clamp(26px,3.2vw,40px);font-weight:500;line-height:1.5;cursor:text;word-break:auto-phrase;overflow-wrap:anywhere}
+.flash.sent .ja:hover{color:#2c2320}
+.flash.sent b{font-weight:800;color:var(--coral2)}
+.flash.sent .kana{font-size:clamp(15px,1.7vw,19px);font-weight:500}
+.ribbon.r-sent{background:linear-gradient(135deg,var(--green1),var(--green2))}
+.sents{display:flex;align-items:center;gap:20px;margin-top:22px;padding:20px 28px}
+.sents .lesson-name{font-size:30px;margin:0;white-space:nowrap}
+.sents .btn{width:auto;margin-left:auto;padding:14px 26px}
 .dots{margin-top:14px}
 .dotrow{display:flex;gap:9px;justify-content:center}
 .dot{width:15px;height:15px;border-radius:50%;background:#f1e5da}
@@ -279,6 +290,13 @@ a.pdf:hover{text-decoration:underline}
     </div>
   </div>
 
+  <div class="card sents" id="sents" hidden>
+    <div class="label">句子</div>
+    <div class="lesson-name">第 <input id="sentPart" type="number" min="1" title="想过别的课，改这个数"> 课</div>
+    <span class="count" id="sentN"></span>
+    <button class="btn pos" id="startSents"></button>
+  </div>
+
   <div class="stats">
     <div class="pill p-learn"><b id="sLearn">0</b><span>在学</span></div>
     <div class="pill p-done"><b id="sDone">0</b><span>毕业</span></div>
@@ -415,7 +433,8 @@ const TIPS = {
   round1:'看中文说' + TONGUE + '，再翻开对。几秒内说对＝想起来了；拿不准就算没想起来，明天还考。',
   round2:'顺序打乱了，再来一遍。',
   review:'几秒内说对＝想起来了，往后挪一格；拿不准就算没想起来，回到明天（多看一眼不吃亏）。',
-  relearn:'刚才没想起来的，再看一次，这次不挪格子。'
+  relearn:'刚才没想起来的，再看一次，这次不挪格子。',
+  sent:'', resent:'刚才没看懂的，再来一次。'
 };
 if (EN) Object.assign(TIPS, {
   look:'第一个冒出来的意思，翻开中文里有它＝会，没有＝不会。带出来的别的词一律不管。',
@@ -423,12 +442,14 @@ if (EN) Object.assign(TIPS, {
   review:'第一个冒出来的意思，翻开中文里有它＝想起来了，往后挪一格；没有就回到明天。'
 });
 const RIBBON = {look:['第一遍 · 挑出完全会的','r-first'], round1:['第 1 轮 · 共 2 轮',''], round2:['第 2 轮 · 共 2 轮',''],
-  review:['复习','r-review'], relearn:['再看一次','r-again']};
+  review:['复习','r-review'], relearn:['再看一次','r-again'], sent:['句子','r-sent'], resent:['再看一次','r-again']};
 if (EN) RIBBON.look = ['过新词 · 挑出不会的', 'r-first'];
 const WEEK = ['日','一','二','三','四','五','六'];
 const GUARD_MS = 300;  // 翻开后这么久之内按的不算：连按两下得先看一眼答案
 const POOL = 20;       // 英语：过新词时攒够这么多不会的就停下来考，一天也按这么多算够
 const DAILY = 3;       // 一天学几课新课。多学一课＝往后一个月多出八九十次复习，所以够了就提示去写句子
+
+const isSent = c => !!c && (c.kind === 'sent' || c.kind === 'resent');   // 句子：一上来就摊开的卡
 
 let H = null;   // 首页数据
 let S = null;   // 正在背的这一轮
@@ -509,9 +530,10 @@ async function speak(c){
 // 电脑上开的是 localhost，直接能写；手机走局域网 http，浏览器不给那个接口，用老办法。
 async function copyWord(c){
   if (!c || !c.w.ja) return;
-  try { await navigator.clipboard.writeText(c.w.ja); return; } catch(e){}
+  const text = isSent(c) ? c.w.zh + ' ' + c.w.ja : c.w.ja;   // 句子：中文、日文摆一行
+  try { await navigator.clipboard.writeText(text); return; } catch(e){}
   const t = document.createElement('textarea');
-  t.value = c.w.ja; t.style.cssText = 'position:fixed;top:0;opacity:0';
+  t.value = text; t.style.cssText = 'position:fixed;top:0;opacity:0';
   document.body.appendChild(t); t.select();
   const ok = document.execCommand('copy');
   t.remove();
@@ -589,6 +611,19 @@ function homePrimary(){
   if (H.due > 0) startReview(); else if (H.next && !enoughToday()) startLesson();
 }
 
+// 首页「句子」那块：默认是上回过的那课，改数字就换课
+async function loadSents(part){
+  if (EN) return;
+  let L;
+  try { L = await api('/api/sents' + (part ? '?part=' + part : '')); }
+  catch(e){ if (part){ toast(e.message, 'bad'); loadSents(); } return; }
+  const n = L.sents.length, done = L.at >= n;
+  $('#sentPart').value = L.part; $('#sentPart').max = L.last;
+  $('#sentN').textContent = done ? '过完了，' + n + ' 句' : L.at ? '过到 ' + L.at + ' / ' + n : n + ' 句';
+  $('#startSents').textContent = done ? '再过一遍' : L.at ? '接着过' : '过句子';
+  $('#sents').hidden = false;
+}
+
 // ---------- 开一轮 ----------
 
 function newSession(mode){
@@ -622,6 +657,26 @@ async function startLesson(){
   if (S.queue.length) render(); else phaseEnd();  // 上回正好攒够就退了：直接考
 }
 
+// 句子：从上回停的那句接着过；过完了再点就从头来
+const redHTML = s => esc(s).replace(/【/g, '<b>').replace(/】/g, '</b>');
+const bare = s => s.replace(/[【】]/g, '');
+async function startSents(part){
+  let L;
+  try { L = await api('/api/sents' + (part ? '?part=' + part : '')); } catch(e){ toast(e.message, 'bad'); return; }
+  const at = L.at < L.sents.length ? L.at : 0;
+  S = newSession('sents');
+  S.phase = 'sent'; S.part = L.part; S.total = L.sents.length; S.at = at;
+  S.queue = L.sents.slice(at).map(x => ({kind: 'sent', re: 0,
+    w: {no: x.no, zh: bare(x.zh), ja: bare(x.ja), zhHTML: redHTML(x.zh), jaHTML: redHTML(x.ja), note: x.note, say: x.say}}));
+  if (!S.queue.length){ S = null; toast('这课没有句子'); return; }
+  show('session'); deal();
+}
+// 亮出一张句子：摊开、念一遍
+function deal(){
+  S.revealed = true; S.revealedAt = performance.now(); S.wantReveal = false;
+  render(); prefetch(); speak(S.queue[S.idx]);
+}
+
 // ---------- 一张卡 ----------
 
 function dotsHTML(lv){
@@ -633,11 +688,13 @@ function dotsHTML(lv){
 function render(){
   const c = S.queue[S.idx]; if (!c) return;
   const w = c.w;
-  const step = c.kind === 'relearn' ? 'relearn' : S.phase;
+  const sent = isSent(c);
+  const step = c.kind === 'relearn' || sent ? c.kind : S.phase;
   const pooling = EN && S.phase === 'look';   // 英语过新词：进度看攒了几个不会的，不看过了几张
-  $('#title').textContent = S.mode === 'review' ? '今天的复习' : EN ? (pooling ? '过新词' : '刚攒的不会的') : '第 ' + S.part + ' 课';
-  $('#prog').textContent = pooling ? '过了 ' + (S.st.known + S.learn.length) + ' 个 · 不会的 ' + S.learn.length + ' / ' + POOL : (S.idx + 1) + ' / ' + S.queue.length;
-  $('#fill').style.width = (pooling ? S.learn.length / POOL : S.idx / S.queue.length) * 100 + '%';
+  $('#title').textContent = sent ? '第 ' + S.part + ' 课的句子' : S.mode === 'review' ? '今天的复习' : EN ? (pooling ? '过新词' : '刚攒的不会的') : '第 ' + S.part + ' 课';
+  $('#prog').textContent = pooling ? '过了 ' + (S.st.known + S.learn.length) + ' 个 · 不会的 ' + S.learn.length + ' / ' + POOL :
+    sent ? w.no + ' / ' + S.total : (S.idx + 1) + ' / ' + S.queue.length;
+  $('#fill').style.width = (pooling ? S.learn.length / POOL : sent ? S.at / S.total : S.idx / S.queue.length) * 100 + '%';
   $('#tip').textContent = TIPS[step];
   const rb = $('#ribbon'); rb.textContent = RIBBON[step][0]; rb.className = 'ribbon ' + RIBBON[step][1];
   const tag = $('#tag');
@@ -647,19 +704,25 @@ function render(){
   $('#ja').textContent = EN ? w.zh : w.ja;
   $('#kana').textContent = w.kana || '';
   $('#kana').hidden = !w.kana;
+  if (!EN){
+    if (sent){ $('#zh').innerHTML = w.zhHTML; $('#ja').innerHTML = w.jaHTML; $('#kana').textContent = w.note || ''; $('#kana').hidden = !w.note; }
+    $('#ja').title = sent ? '' : '点一下或按 R：再念一遍，顺手复制';
+    $('.replay').textContent = sent ? 'R 念一遍，中文日文一起复制' : 'R 再听一遍，顺手复制';
+  }
   const dots = $('#dots');
   if (c.kind === 'review'){ dots.hidden = false; dots.innerHTML = dotsHTML(w.level || 0); } else { dots.hidden = true; dots.innerHTML = ''; }
   const f = $('#flash');
   const look = c.kind === 'look';
   f.classList.toggle('first', look);
+  f.classList.toggle('sent', sent);
   f.classList.toggle('revealed', S.revealed);
-  if (!S.revealed){ f.classList.remove('enter'); void f.offsetWidth; f.classList.add('enter'); }
+  if (!S.revealed || sent){ f.classList.remove('enter'); void f.offsetWidth; f.classList.add('enter'); }
   $('#reveal').hidden = S.revealed;
   $('#two').hidden = !S.revealed;
   $('#neg').className = 'btn ' + (look ? 'learn' : 'neg');
   $('#pos').className = 'btn ' + (look ? 'know' : 'pos');
-  $('#negText').textContent = look ? (EN ? '不会，要学' : '要学') : '没想起来';
-  $('#posText').textContent = look ? (EN ? '会' : '完全会') : '想起来了';
+  $('#negText').textContent = look ? (EN ? '不会，要学' : '要学') : sent ? '没看懂' : '没想起来';
+  $('#posText').textContent = look ? (EN ? '会' : '完全会') : sent ? '看懂了' : '想起来了';
   $('#enough').hidden = !(pooling && S.learn.length >= 5);   // 太少了两轮挨得太近，考不出什么
   $('#enough').textContent = '先学这 ' + S.learn.length + ' 个';
   $('#undo').hidden = !S.undo;
@@ -678,7 +741,7 @@ function reveal(){
 function setBusy(b){ for (const id of ['#neg', '#pos', '#reveal']) $(id).disabled = b; }
 
 function snapshot(){
-  return JSON.parse(JSON.stringify({phase: S.phase, queue: S.queue, idx: S.idx, learn: S.learn,
+  return JSON.parse(JSON.stringify({phase: S.phase, at: S.at, queue: S.queue, idx: S.idx, learn: S.learn,
     lookIds: S.lookIds, lastIds: S.lastIds, res: S.res, st: S.st}));
 }
 
@@ -687,7 +750,7 @@ function relearnLater(c){
   const n = c.re || 0;
   const left = S.queue.length - S.idx - 1;
   if (n >= 2 || left < 5) return;
-  S.queue.splice(S.idx + 1 + Math.min(8, left), 0, {w: c.w, kind: 'relearn', re: n + 1});
+  S.queue.splice(S.idx + 1 + Math.min(8, left), 0, {w: c.w, kind: isSent(c) ? 'resent' : 'relearn', re: n + 1});
 }
 
 async function answer(pos){
@@ -718,6 +781,12 @@ async function answer(pos){
     } else if (c.kind === 'relearn'){
       await api('/api/answer', {id: w.id, ok: pos, step: 'relearn'});
       if (!pos) relearnLater(c);
+    } else if (isSent(c)){
+      const again = c.kind === 'resent', at = again ? S.at : w.no;
+      await api('/api/sents', {part: S.part, at, no: w.no, ok: pos, again});
+      S.at = at;
+      if (!again){ if (pos) S.st.ok++; else S.st.bad++; }
+      if (!pos){ S.st.badWords.push(w); relearnLater(c); }
     }
   } catch(e){
     S.busy = false; S.wantReveal = false; setBusy(false);
@@ -732,6 +801,7 @@ async function answer(pos){
 function next(){
   S.idx++; S.revealed = false;
   if (S.idx >= S.queue.length){ S.wantReveal = false; return phaseEnd(); }
+  if (isSent(S.queue[S.idx])) return deal();
   render();
   if (S.wantReveal){ S.wantReveal = false; reveal(); }
 }
@@ -757,13 +827,16 @@ async function undo(){
   if (u.server){
     try { await api('/api/undo', {id: u.id}); } catch(e){ toast('撤不了：' + e.message, 'bad'); return; }
   }
+  if (S.mode === 'sents'){
+    try { await api('/api/sents', {part: S.part, at: u.snap.at, no: u.snap.queue[u.snap.idx].w.no, undo: true}); } catch(e){ toast('撤不了：' + e.message, 'bad'); return; }
+  }
   Object.assign(S, u.snap);
   S.undo = null; S.revealed = true; S.revealedAt = performance.now();
   show('session'); render();
   toast('撤销了');
 }
 
-function goHome(){ player.pause(); S = null; show('home'); loadHome(); zcLoad(); }
+function goHome(){ player.pause(); S = null; show('home'); loadHome(); zcLoad(); loadSents(); }
 function quit(){ goHome(); if (EN) cijuLoad(true); }   // 英语：刚考完的那批要马上出现在「写句子」里
 
 // ---------- 一轮背完 ----------
@@ -780,7 +853,15 @@ async function summary(){
   player.pause();
   show('summary');
   let chips = [], chipsTitle = '';
-  if (S.mode === 'lesson'){
+  $('#sumGrid').style.gridTemplateColumns = S.mode === 'sents' ? '1fr 1fr' : '';
+  if (S.mode === 'sents'){
+    const seen = new Set();
+    chips = S.st.badWords.filter(w => !seen.has(w.no) && seen.add(w.no));
+    $('#sumTitle').textContent = '第 ' + S.part + ' 课的句子过完了';
+    $('#sumGrid').innerHTML = cell(S.st.ok, '看懂了', 'k3') + cell(S.st.bad, '没看懂', 'k4');
+    chipsTitle = '没看懂的';
+    $('#sumNote').textContent = '';
+  } else if (S.mode === 'lesson'){
     const res = w => S.res[w.id] || [];
     const both = S.learn.filter(w => res(w).length === 2 && res(w).every(x => x)).length;
     const none = S.learn.filter(w => res(w).length > 0 && res(w).every(x => !x));
@@ -805,6 +886,14 @@ async function summary(){
   $('#sumUndo').hidden = !S.undo;
   $('#sumNext').hidden = $('#sumCiju').hidden = true;
   if (EN && S.mode === 'lesson' && S.learn.length) sumCiju(S.learn.length);
+  if (S.mode === 'sents'){
+    let L; const mine = S;
+    try { L = await api('/api/sents'); } catch(e){ return; }
+    if (S !== mine || L.at >= L.sents.length) return;
+    const nb = $('#sumNext');
+    nb.innerHTML = '接着过第 ' + L.part + ' 课的句子 <kbd>回车</kbd>'; nb.onclick = () => startSents(L.part); nb.hidden = false;
+    return;
+  }
   try { H = await api('/api/home'); } catch(e){ return; }
   const nb = $('#sumNext');
   if (H.due > 0){ nb.innerHTML = '去复习（' + H.due + ' 个） <kbd>回车</kbd>'; nb.onclick = startReview; nb.hidden = false; }
@@ -849,12 +938,14 @@ async function sumCiju(n){
 // ---------- 按钮和键盘 ----------
 
 $('#home').addEventListener('change', async e => {
+  if (e.target.id === 'sentPart'){ loadSents(+e.target.value || 0); return; }
   if (e.target.id !== 'fromNo') return;
   try { await api('/api/from', {no: +e.target.value}); } catch(err){ toast(err.message, 'bad'); }
   loadHome();
 });
 $('#startReview').onclick = startReview;
 $('#startLesson').onclick = startLesson;
+$('#startSents').onclick = () => startSents(+$('#sentPart').value || 0);
 $('#reveal').onclick = reveal;
 $('#neg').onclick = () => answer(false);
 $('#enough').onclick = () => { if (S && !S.busy && S.learn.length){ S.queue.length = S.idx; phaseEnd(); } };
@@ -863,13 +954,13 @@ $('#undo').onclick = undo;
 $('#sumUndo').onclick = undo;
 $('#quit').onclick = quit;
 $('#sumHome').onclick = quit;
-$(EN ? '#zh' : '#ja').onclick = again;
+$(EN ? '#zh' : '#ja').onclick = () => { if (S && S.mode !== 'sents') again(); };   // 句子点了不念：他要拿鼠标选字
 // 鼠标点完按钮别让它留着焦点，不然接着按空格/回车会把那个按钮再点一次
 document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
 
 document.addEventListener('keydown', e => {
   if (e.repeat || e.altKey) return;
-  if (e.target.id === 'fromNo'){ if (e.code === 'Enter' || e.code === 'NumpadEnter') e.target.blur(); return; }   // 改「从第几个接着」
+  if (e.target.id === 'fromNo' || e.target.id === 'sentPart'){ if (e.code === 'Enter' || e.code === 'NumpadEnter') e.target.blur(); return; }   // 改「从第几个接着」
   if (e.target.closest && e.target.closest('#ciju, #zanci')) return;   // 在词句加量、攒词那两块里打字，别触发背单词的按键
   const k = e.code;
   if (e.ctrlKey || e.metaKey){
@@ -1113,9 +1204,10 @@ $('#zanci').addEventListener('click', e => {
 window.addEventListener('focus', () => { if (!$('#home').hidden && !zcBusy) zcLoad(); });   // 在别处按了「/」再回来
 
 // 在别的窗口背过，回到这页时刷新一下首页的数
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#home').hidden){ loadHome(); cijuLoad(false); if (!zcBusy) zcLoad(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#home').hidden){ loadHome(); loadSents(); cijuLoad(false); if (!zcBusy) zcLoad(); } });
 
 loadHome();
+loadSents();
 zcLoad();
 cijuLoad(true);
 cijuJobs();

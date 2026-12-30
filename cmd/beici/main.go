@@ -500,6 +500,14 @@ func logHeader() []string {
 }
 
 func (s *server) logLine(w word, step, result string, before, after *wordState) {
+	due := ""
+	if after != nil {
+		due = after.Due
+	}
+	s.logRow([]string{time.Now().Format("15:04:05"), w.ID, strconv.Itoa(w.Part), w.Ja, w.Zh, step, result, cellName(before), cellName(after), due})
+}
+
+func (s *server) logRow(row []string) {
 	dir := filepath.Join(s.data, "记录")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Printf("记录目录建不了：%v", err)
@@ -521,11 +529,7 @@ func (s *server) logLine(w word, step, result string, before, after *wordState) 
 	if isNew {
 		cw.Write(logHeader())
 	}
-	due := ""
-	if after != nil {
-		due = after.Due
-	}
-	cw.Write([]string{time.Now().Format("15:04:05"), w.ID, strconv.Itoa(w.Part), w.Ja, w.Zh, step, result, cellName(before), cellName(after), due})
+	cw.Write(row)
 	cw.Flush()
 }
 
@@ -1077,6 +1081,20 @@ func (s *server) handleAudio(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "a.mp3", st.ModTime(), f)
 }
 
+// synthPatient：后台合一个，撞上每分钟的限额就歇一分钟再来。
+func (s *server) synthPatient(t string) error {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		_, err := s.synth(ctx, t)
+		cancel()
+		var limited errRateLimited
+		if !errors.As(err, &limited) {
+			return err
+		}
+		time.Sleep(65 * time.Second)
+	}
+}
+
 // 后台按课的顺序把还没合的读音合好。谷歌这个声音一分钟只让合两百来个，所以全局一秒最多 2.5 个；
 // 撞上限额就歇一分钟接着来（不算失败）；连不上等 2 分钟重试，同一个词三次不行就跳过（翻开时再当场合）；密钥不对直接停。
 func (s *server) warmAudio() {
@@ -1202,7 +1220,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
@@ -1266,6 +1284,12 @@ func main() {
 		}
 	} else {
 		ciju.Register(mux, cc)
+		if q, err := newSents(s); err != nil { // 坏了不耽误背词
+			log.Printf("句子没起来：%v", err)
+			mux.HandleFunc("/api/sents", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusInternalServerError, err.Error()) })
+		} else {
+			mux.HandleFunc("/api/sents", q.handle)
+		}
 		if z, err := newZanci(s, expand(*enDir), expand(*enData)); err != nil { // 攒词坏了不耽误背
 			log.Printf("攒词没起来：%v", err)
 			mux.HandleFunc("/api/zanci/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusInternalServerError, err.Error()) })
