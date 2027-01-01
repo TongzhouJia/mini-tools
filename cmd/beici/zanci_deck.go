@@ -250,6 +250,8 @@ func csvLine(line string) []string {
 
 // appendRows：照文件自己的表头在末尾加几行；没有这个文件就照 head 建一个。
 func appendRows(path string, head []string, rows []map[string]string) error {
+	tableMu.Lock()
+	defer tableMu.Unlock()
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -280,6 +282,8 @@ func appendRows(path string, head []string, rows []map[string]string) error {
 
 // dropRow：从后往前找头一行每一栏都对得上 want 的，拿走。找不到（他自己删了）也算好。
 func dropRow(path string, want map[string]string) error {
+	tableMu.Lock()
+	defer tableMu.Unlock()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err

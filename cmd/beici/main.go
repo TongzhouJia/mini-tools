@@ -65,6 +65,7 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
   · 复习：每个在学的词在五格里的一格：明天 → 隔 2 天 → 隔 4 天 → 隔 8 天 → 隔 16 天。
     想起来了往后挪一格，第五格再想起来就毕业、不再出现；没想起来就回到「明天」，
     这一轮里隔几张再看一次（最多两次；后面剩不到 5 张就不再看，免得几个词原地绕圈）。
+    右上角的数和进度条只数头一眼的，再看的那几下两个数都不动。
   · 首页「最近 7 天复习想起来几成」：七成以上＝第一天学得够；不到一半＝第一天过得太快。
   · 一天 3 课新课（页面里的 DAILY）：学够了首页和结束页提示去写句子，回车不再开第 4 课（想学还能点）。
     多学一课不是今天多花几分钟，是往后一个月多出八九十次复习。
@@ -74,12 +75,12 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
   没翻开时：空格或回车 翻开答案。
   翻开以后：空格＝左边那个（没想起来；第一遍是「要学」），回车＝右边那个（想起来了；第一遍是「完全会」）。
   翻开后 0.3 秒内按的不算，免得连按两下没看答案就过去了。
-  R 再听一遍（日语翻开以后才念，英语一出来就念）；Z 撤销上一下；Esc 回首页；首页和一轮结束的页面按回车＝点那个大按钮。点日语也能再念一遍。
+  R 再听一遍（日语翻开以后才念，英语一出来就念）；E 改这张卡；Z 撤销上一下；Esc 回首页；首页和一轮结束的页面按回车＝点那个大按钮。点日语也能再念一遍。
   日语按 R 或者点一下，念的同时把这个词放进剪贴板（自动念的那遍不放）。
 
 词从哪来：
   -dir 目录（默认 ~/Documents/我太想进步了🥺/日语/词句/按份拆分）里的 NNN.csv，表头要有 序号、份、日文、假名、中文
-  （类别 有就显示）。用「序号」认词，「份」就是第几课。只读不写，以后不用再去表里删会的。
+  （类别 有就显示）。用「序号」认词，「份」就是第几课。以后不用再去表里删会的；哪张写得不对，背的时候按 E 当场改（见下面「改卡片」）。
   中文只有斜杠的（～中に 这种词缀）看中文没法考，跳过。
   动词一律显示成ます形：表里写成辞书形的（募る、獲得する，四百四十来个）按嵌在程序里的对照表 masu.csv
   换成ます形显示、念（募ります、獲得します），五段／一段对着词典核过。原表不动；表里改了那个词、
@@ -98,6 +99,7 @@ const help = `beici —— 背单词（日语 :8097；加 -lang en 是英语 :80
     记录/日期.csv    每点一下记一行：时间、序号、课、日文、中文、哪一步、结果、之前、之后、下回哪天。
     audio/           念日语的 mp3，一个读音一个。
     顽固词.json      放进 Tasks 的是哪几条（只有日语那份有，见下面「顽固词」）。
+    改过的卡片.csv   在网页上改过哪几张，改前改后各什么样。
 
 英语那份（beici -lang en，单元 beici-en.service，:8098）：
   排法、按键、记录跟日语一样，换的是：词表 ~/Documents/我太想进步了🥺/英语/词句/按份拆分（表头 英文、变化 顶替 日文、假名，
@@ -277,6 +279,11 @@ func speechText(ja, kana string) string {
 	return strings.Trim(strings.TrimSpace(t), "、")
 }
 
+// isTable：词表目录里哪些算词表。点开头（正在写的临时文件）、下划线开头的不算。
+func isTable(name string) bool {
+	return strings.ToLower(filepath.Ext(name)) == ".csv" && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_")
+}
+
 func loadWords(dir string) ([]word, int, error) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -286,7 +293,7 @@ func loadWords(dir string) ([]word, int, error) {
 	skipped := 0
 	for _, e := range ents {
 		name := e.Name()
-		if e.IsDir() || strings.ToLower(filepath.Ext(name)) != ".csv" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+		if e.IsDir() || !isTable(name) {
 			continue
 		}
 		ws, sk, err := loadFile(filepath.Join(dir, name))
@@ -1226,7 +1233,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", againHelp, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", editHelp, "\n", againHelp, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
@@ -1267,6 +1274,7 @@ func main() {
 	mux.HandleFunc("/api/mark", s.handleMark)
 	mux.HandleFunc("/api/answer", s.handleAnswer)
 	mux.HandleFunc("/api/undo", s.handleUndo)
+	mux.HandleFunc("/api/edit", s.handleEdit)
 	mux.HandleFunc("/api/audio", s.handleAudio)
 	if *tasksTo != "" {
 		s.hard = newHard(s, *tasksTo)

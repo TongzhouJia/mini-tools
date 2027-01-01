@@ -148,6 +148,13 @@ kbd{font:700 13px/1 "Ubuntu Sans",system-ui,sans-serif;background:rgba(255,255,2
 
 .links{display:flex;justify-content:center;gap:34px}
 .links .undo{margin:18px 0 0}
+/* 改这张：卡片上的字换成三个能改的框 */
+.edit{display:grid;gap:14px;width:100%;max-width:640px;margin-top:10px}
+.edit label{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:14px;text-align:left;color:var(--sub);font-size:16px;font-weight:700}
+.edit input{width:100%;font-family:inherit;font-size:30px;font-weight:800;line-height:1.3;color:var(--ink);background:var(--soft);border:2px solid var(--line);border-radius:16px;padding:10px 16px;outline:none}
+.edit input:focus{border-color:var(--purple1);background:#fff}
+.edit .two{margin-top:8px}
+.editing .zh,.editing .answer{display:none}
 
 /* ---------- 一轮结束 ---------- */
 .done-card{text-align:center;padding:34px 30px 30px;max-width:760px;margin:20px auto 0}
@@ -379,9 +386,18 @@ a.pdf:hover{text-decoration:underline}
       <div class="replay">R 再听一遍，顺手复制</div>
       <div class="dots" id="dots"></div>
     </div>
+    <form class="edit" id="editBox" autocomplete="off" hidden>
+      <label>中文<input id="edZh" lang="zh-CN" spellcheck="false"></label>
+      <label><span id="edJaName">日文</span><input id="edJa" lang="ja" spellcheck="false"></label>
+      <label><span id="edKanaName">假名</span><input id="edKana" lang="ja" spellcheck="false"></label>
+      <div class="two">
+        <button class="btn ghost" type="button" id="edNo"><kbd>Esc</kbd>不改了</button>
+        <button class="btn know" id="edOk">存上<kbd>回车</kbd></button>
+      </div>
+    </form>
   </div>
 
-  <div class="actions">
+  <div class="actions" id="actions">
     <button class="btn coral" id="reveal">看答案 <kbd>空格</kbd><kbd>回车</kbd></button>
     <button class="btn pos" id="nextSent" hidden>下一句 <kbd>空格</kbd><kbd>回车</kbd></button>
     <div class="two" id="two" hidden>
@@ -389,8 +405,9 @@ a.pdf:hover{text-decoration:underline}
       <button class="btn pos" id="pos"><span id="posText">想起来了</span><kbd>回车</kbd></button>
     </div>
   </div>
-  <div class="links">
+  <div class="links" id="links">
     <button class="undo" id="enough" hidden></button>
+    <button class="undo" id="edit" hidden>改这张（E）</button>
     <button class="undo" id="undo" hidden>撤销上一下（Z）</button>
   </div>
  </div>
@@ -709,10 +726,13 @@ function render(){
   const sent = isSent(c);
   const step = c.kind === 'relearn' || sent ? c.kind : S.phase;
   const pooling = EN && S.phase === 'look';   // 英语过新词：进度看攒了几个不会的，不看过了几张
+  // 隔几张又来的不算数（2027-01-01）：前头后头两个数、进度条都不动，一共几个从开头到最后是一个数
+  const fresh = q => q.filter(x => x.kind !== 'relearn').length;
+  const nth = fresh(S.queue.slice(0, S.idx + 1)), all = fresh(S.queue);
   $('#title').textContent = sent ? '第 ' + S.part + ' 课的句子' : S.mode === 'review' ? '今天的复习' : S.mode === 'again' ? '今天的再过一遍' : EN ? (pooling ? '过新词' : '刚攒的不会的') : '第 ' + S.part + ' 课';
   $('#prog').textContent = pooling ? '过了 ' + (S.st.known + S.learn.length) + ' 个 · 不会的 ' + S.learn.length + ' / ' + POOL :
-    sent ? w.no + ' / ' + S.total : (S.idx + 1) + ' / ' + S.queue.length;
-  $('#fill').style.width = (pooling ? S.learn.length / POOL : sent ? S.at / S.total : S.idx / S.queue.length) * 100 + '%';
+    sent ? w.no + ' / ' + S.total : nth + ' / ' + all;
+  $('#fill').style.width = (pooling ? S.learn.length / POOL : sent ? S.at / S.total : (nth - (c.kind === 'relearn' ? 0 : 1)) / all) * 100 + '%';
   $('#tip').textContent = TIPS[S.mode === 'again' && step === 'relearn' ? 'againMore' : step];
   const rb = $('#ribbon'); rb.textContent = RIBBON[step][0]; rb.className = 'ribbon ' + RIBBON[step][1];
   const tag = $('#tag');
@@ -745,6 +765,10 @@ function render(){
   $('#enough').hidden = !(pooling && S.learn.length >= 5);   // 太少了两轮挨得太近，考不出什么
   $('#enough').textContent = '先学这 ' + S.learn.length + ' 个';
   $('#undo').hidden = !S.undo;
+  $('#edit').hidden = !S.revealed || sent;
+  f.classList.toggle('editing', !!S.editing);
+  $('#editBox').hidden = !S.editing;
+  $('#actions').hidden = $('#links').hidden = !!S.editing;
   if (!S.revealed){ prefetch(); if (EN) speak(c); }   // 英语一出来就念：答案是中文，念了也不露底
 }
 
@@ -856,6 +880,53 @@ async function undo(){
   S.undo = null; S.revealed = true; S.revealedAt = performance.now();
   show('session'); render();
   toast('撤销了');
+}
+
+// ---------- 改这张：直接写回词表，不是只换页面上的字 ----------
+
+// 日文改了，假名跟着改：开头一样的那截不动，后头都是假名的那截照换（低下→低下します：ていか→ていかします；募る→募ります：つのる→つのります）。
+// 假名换成汉字（つかります→浸かります）：读音就是原来那几个假名。他自己动过假名那栏就不再替他改。
+const isKana = t => /^[ぁ-ヿ～〜\/／、，\s]*$/.test(t);
+function kanaFor(ja0, kana0, ja){
+  if (isKana(ja)) return '';
+  const k = kana0 || (isKana(ja0) ? ja0 : '');
+  let n = 0;
+  while (n < ja0.length && n < ja.length && ja0[n] === ja[n]) n++;
+  const a = ja0.slice(n), b = ja.slice(n);
+  return isKana(a) && isKana(b) && k.endsWith(a) ? k.slice(0, k.length - a.length) + b : k;
+}
+
+function openEdit(){
+  const c = S && S.queue[S.idx];
+  if (!c || S.busy || S.editing || !S.revealed || isSent(c)) return;
+  S.editing = {own: false};
+  $('#edZh').value = c.w.zh; $('#edJa').value = c.w.ja; $('#edKana').value = c.w.kana || '';
+  render();
+  $('#edZh').focus();
+}
+
+function closeEdit(){
+  if (!S || !S.editing) return;
+  S.editing = null; document.activeElement.blur();
+  S.revealedAt = performance.now();        // 存的那下回车别顺手把这张判了
+  render();
+}
+
+async function saveEdit(){
+  if (!S || !S.editing || S.busy) return;
+  const mine = S, c = S.queue[S.idx], id = c.w.id, said = c.w.say;
+  let nw;
+  S.busy = true; $('#edOk').disabled = true;
+  try { nw = await api('/api/edit', {id, zh: $('#edZh').value, ja: $('#edJa').value, kana: $('#edKana').value}); }
+  catch(e){ toast('没存上：' + e.message, 'bad'); return; }   // 框还开着，打的字不丢
+  finally { mine.busy = false; $('#edOk').disabled = false; }
+  const u = mine.undo ? mine.undo.snap : {queue: [], learn: [], st: {badWords: []}};   // 排在后面的、撤回去的同一张一块换
+  for (const w of [...mine.queue, ...u.queue].map(x => x.w).concat(mine.learn, mine.st.badWords, u.learn, u.st.badWords))
+    if (w.id === id) Object.assign(w, {zh: nw.zh, ja: nw.ja, kana: nw.kana || '', say: nw.say || ''});
+  if (S !== mine) return;
+  closeEdit();
+  toast('改好了，词表里也换了', 'good');
+  if (nw.say !== said) speak(c);
 }
 
 function goHome(){ player.pause(); S = null; show('home'); loadHome(); zcLoad(); loadSents(); }
@@ -970,6 +1041,13 @@ $('#neg').onclick = () => answer(false);
 $('#enough').onclick = () => { if (S && !S.busy && S.learn.length){ S.queue.length = S.idx; phaseEnd(); } };
 $('#pos').onclick = $('#nextSent').onclick = () => answer(true);
 $('#undo').onclick = undo;
+$('#edit').onclick = openEdit;
+$('#edNo').onclick = closeEdit;
+$('#editBox').addEventListener('submit', e => { e.preventDefault(); saveEdit(); });   // 框里按回车；拿输入法选字的那下回车浏览器不算
+$('#editBox').addEventListener('input', e => {
+  if (e.target.id === 'edKana') S.editing.own = true;
+  else if (e.target.id === 'edJa' && !EN && !S.editing.own){ const w = S.queue[S.idx].w; $('#edKana').value = kanaFor(w.ja, w.kana || '', e.target.value.trim()); }
+});
 $('#sumUndo').onclick = undo;
 $('#quit').onclick = quit;
 $('#sumHome').onclick = quit;
@@ -982,6 +1060,7 @@ document.addEventListener('keydown', e => {
   if (e.target.id === 'fromNo' || e.target.id === 'sentPart'){ if (e.code === 'Enter' || e.code === 'NumpadEnter') e.target.blur(); return; }   // 改「从第几个接着」
   if (e.target.closest && e.target.closest('#ciju, #zanci')) return;   // 在词句加量、攒词那两块里打字，别触发背单词的按键
   const k = e.code;
+  if (S && S.editing){ if (k === 'Escape' && !e.isComposing) closeEdit(); return; }   // 改着卡片：空格、回车、R、Z 都是打字
   if (e.ctrlKey || e.metaKey){
     if (k === 'KeyZ' && S && S.undo){ e.preventDefault(); undo(); }
     return;
@@ -1006,6 +1085,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (k === 'KeyR'){ e.preventDefault(); again(); return; }
+  if (k === 'KeyE'){ e.preventDefault(); openEdit(); return; }
   if (k === 'KeyZ'){ e.preventDefault(); undo(); return; }
   if (k === 'Escape'){ quit(); }
 });
@@ -1020,6 +1100,7 @@ if (EN){
   $('#zh').lang = $('#kana').lang = 'en'; $('#zh').classList.add('word');
   $('#ja').lang = 'zh-CN'; $('#ja').classList.add('mean'); $('#ja').title = '';
   $('.replay').textContent = 'R 再听一遍';
+  $('#edJaName').textContent = '英文'; $('#edKanaName').textContent = '变化'; $('#edJa').lang = $('#edKana').lang = 'en';
   $('.home-grid .card:nth-child(2) .label').textContent = '新词';
   for (const [c, t] of [['known', '会'], ['fresh', '还没过']]) $('.p-' + c + ' span').textContent = t;
   $('#cijuName').textContent = '写句子';
