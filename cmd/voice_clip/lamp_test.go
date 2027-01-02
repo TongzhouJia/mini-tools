@@ -18,6 +18,7 @@ func lampFake(t *testing.T) (ss, hs string) {
 	lampSS, lampHS = filepath.Join(d, "ss"), filepath.Join(d, "hs")
 	lampOffFor = 30 * time.Millisecond
 	lampBusy.Store(false)
+	idleCallURL = "" // 别碰真在跑的那个
 	for _, h := range []string{lampSS, lampHS} {
 		os.Mkdir(h, 0o755)
 		os.WriteFile(h+"/disable", []byte("0\n"), 0o644)
@@ -50,6 +51,38 @@ func TestLampManyTimes(t *testing.T) {
 		if val(hs) != "0" || val(ss) != "1" {
 			t.Fatalf("第 %d 回没开回来：ss=%s hs=%s", i, val(ss), val(hs))
 		}
+	}
+}
+
+func TestLampTellsIdleCall(t *testing.T) {
+	ss, _ := lampFake(t)
+	told := make(chan string, 2)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		told <- r.Method + " " + r.URL.Path
+	}))
+	defer s.Close()
+	idleCallURL = s.URL + "/api/lamp"
+	if press() != 200 {
+		t.Fatal("灯没关成")
+	}
+	select {
+	case got := <-told:
+		if got != "POST /api/lamp" {
+			t.Errorf("告诉停手叫我的是 %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Error("灯关了，没告诉停手叫我")
+	}
+
+	time.Sleep(60 * time.Millisecond)
+	os.RemoveAll(filepath.Dir(ss)) // 开关不见了，灯关不掉
+	if press() == 200 {
+		t.Fatal("这回该是没关成")
+	}
+	select {
+	case <-told:
+		t.Error("灯没关成，不该说他睡了")
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 

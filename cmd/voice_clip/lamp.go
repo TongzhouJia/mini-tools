@@ -26,6 +26,8 @@ var (
 	lampOffFor = 6 * time.Second
 
 	lampBusy atomic.Bool
+
+	idleCallURL = "http://127.0.0.1:8101/api/lamp"
 )
 
 // lampDo 跑一次读或写，最多等两秒：集线器死机时碰它的开关会卡住。
@@ -84,7 +86,16 @@ func handleLamp(w http.ResponseWriter, r *http.Request) {
 			log.Printf("关灯：口子没开回来：%v", err)
 		}
 	}()
+	go tellIdleCall()
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+// tellIdleCall：灯关了就是睡了，告诉「停手叫我」（idle_call）这一趟别叫。它没开就算了。
+func tellIdleCall() {
+	c := http.Client{Timeout: 2 * time.Second}
+	if res, err := c.Post(idleCallURL, "application/json", nil); err == nil {
+		res.Body.Close()
+	}
 }
 
 // lampCut 把两半都断掉。断不全就把 2.0 那半开回来，照实说没断成。
