@@ -85,7 +85,7 @@ func (z *zanci) place(lang string, items []*item) error {
 	no := z.d.Cards[lang]
 	for _, w := range words {
 		no = max(no, insertNo(w.ID))
-		if w.Caught && st[w.ID] == nil {
+		if w.Caught && st[w.ID] == nil && w.Pile == "" {
 			extra[w.Part]++
 		}
 	}
@@ -166,7 +166,7 @@ func nextPart(lang string, words []word, st map[string]*wordState, from int) int
 		words = unseen(words, st, from)
 	}
 	for _, w := range words {
-		if st[w.ID] == nil && !(lang == "en" && w.Caught) {
+		if st[w.ID] == nil && w.Pile == "" && !(lang == "en" && w.Caught) {
 			return w.Part
 		}
 		last = max(last, w.Part)
@@ -186,6 +186,7 @@ func insertNo(id string) int {
 
 // inDeck：这个词是不是正在背、或者马上就轮到，是就说为什么不进。
 // 完全会、毕业了的不拦：又来查，就是没记住，当新卡再进一次。后面课里还没学到的也不拦，到时候撞上了会就点完全会。
+// 分出去的那几堆（放句子里的、单独背的）也不拦：那张卡这几天不会自己出来。
 func inDeck(lang string, words []word, st map[string]*wordState, next int, c cand) string {
 	mine := sameAs(lang, c.Ja, c.Side)
 	if c.Alt != "" {
@@ -204,7 +205,7 @@ func inDeck(lang string, words []word, st map[string]*wordState, next int, c can
 		switch s := st[w.ID]; {
 		case s != nil && s.Status == stLearning:
 			return "已经在背"
-		case s == nil && (w.Caught || w.Part == next):
+		case s == nil && w.Pile == "" && (w.Caught || w.Part == next):
 			return "已经排在前面了"
 		}
 	}

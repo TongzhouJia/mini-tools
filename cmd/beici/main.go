@@ -264,7 +264,10 @@ type word struct {
 	No   int    `json:"no"`            // 整张词表里排第几个，从 1 数；攒来的不占号，是 0
 	// 攒来的词（来源写「攒词」）：排在新词最前面
 	Caught bool `json:"caught,omitempty"`
-	row    int
+	// 归哪一堆（见 piles.go）：空的跟着课走；片假名、复合词单独背；放句子里的不出卡
+	Pile     string `json:"pile,omitempty"`
+	Group    int    `json:"group,omitempty"` // 堆里第几组
+	seq, row int
 }
 
 func usableZh(s string) bool { return strings.Trim(s, "/／ 　") != "" }
@@ -320,6 +323,7 @@ func loadWords(dir string) ([]word, int, error) {
 			words[i].No = no
 		}
 	}
+	applyPiles(dir, words)
 	return words, skipped, nil
 }
 
@@ -597,22 +601,32 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		TodayGot int         `json:"todayWords"`      // 今天新学了几个词（英语按这个算够不够）
 		Pool     int         `json:"pool"`            // 英语：正在攒的这批有几个，还没考两轮
 		Again    *againCount `json:"again,omitempty"` // 日语：明天要考的，今天能先过一遍
+		Piles    []pileOut   `json:"piles,omitempty"` // 日语：单独背的那几堆
+		InSents  int         `json:"inSents"`         // 日语：放句子里学、不出卡的有几个
 	}{Today: t, Total: lastNo(words), Skipped: skipped}
 	left, size, caught := map[int]int{}, map[int]int{}, map[int]int{}
 	todayParts := map[int]bool{}
 	for _, wd := range words {
-		size[wd.Part]++
-		st := s.state[wd.ID]
+		st, inLesson := s.state[wd.ID], wd.Pile == ""
+		if inLesson {
+			size[wd.Part]++
+		}
 		if st != nil && st.Batch > s.sealed {
 			out.Pool++
 		}
 		if st != nil && st.First == t {
-			todayParts[wd.Part] = true
+			if inLesson { // 单独背的那几堆不算在一天几课里
+				todayParts[wd.Part] = true
+			}
 			if st.Status == stLearning {
 				out.TodayGot++
 			}
 		}
 		switch {
+		case st == nil && !inLesson && !isPile(wd.Pile):
+			out.InSents++
+		case st == nil && !inLesson:
+			out.Fresh++
 		case st == nil:
 			out.Fresh++
 			left[wd.Part]++
@@ -658,6 +672,7 @@ func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
 		if all, left := s.againWords(words); len(all) > 0 {
 			out.Again = &againCount{N: len(all), Left: len(left)}
 		}
+		out.Piles = s.homePiles(words)
 	}
 	writeJSON(w, out)
 }
@@ -682,12 +697,12 @@ func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// unseen：没过过的词，按先后。攒来的最前面；然后从第 from 个往后数，后面的没了再接上前面跳过去的。
+// unseen：没过过的词，按先后（分出去的那几堆不算）。攒来的最前面；然后从第 from 个往后数，后面的没了再接上前面跳过去的。
 func unseen(words []word, state map[string]*wordState, from int) []word {
 	var caught, after, before []word
 	for _, w := range words {
 		switch {
-		case state[w.ID] != nil:
+		case state[w.ID] != nil || w.Pile != "":
 		case w.Caught:
 			caught = append(caught, w)
 		case w.No >= from:
@@ -726,12 +741,16 @@ func (s *server) handleFrom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
+	if p := r.URL.Query().Get("pile"); p != "" {
+		s.pileLesson(w, p)
+		return
+	}
 	words, _ := s.words()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	part, size := 0, 0
 	for _, wd := range words {
-		if s.state[wd.ID] == nil {
+		if s.state[wd.ID] == nil && wd.Pile == "" {
 			part = wd.Part
 			break
 		}
@@ -759,7 +778,7 @@ func (s *server) handleLesson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, wd := range words {
-		if wd.Part != part {
+		if wd.Part != part || wd.Pile != "" {
 			continue
 		}
 		size++
@@ -1233,7 +1252,7 @@ func expand(p string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprint(os.Stderr, help, "\n", editHelp, "\n", againHelp, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
+		fmt.Fprint(os.Stderr, help, "\n", editHelp, "\n", againHelp, "\n", pilesHelp, "\n", sentsHelp, "\n", hardHelp, "\n", phoneHelp, "\n", zanciHelp, "\n", ciju.Help, "\n", ciju.HelpEn, "\n开关：\n")
 		flag.PrintDefaults()
 	}
 	for _, a := range os.Args[1:] {
